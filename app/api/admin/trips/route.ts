@@ -17,7 +17,7 @@ const text = (v: FormDataEntryValue | null, max = 300) => {
 
 export async function POST(request: NextRequest) {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireAdmin("trips");
     if (!admin) return unauthorized();
     const form = await request.formData();
     const action = form.get("action");

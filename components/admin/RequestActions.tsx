@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-type Props = { kind: "overtime" | "leave"; id: number; status: string; hours?: number; confirmedHours?: number | null };
+type Props = { kind: "overtime" | "leave"; id: number; status: string };
 
 export default function RequestActions({ kind, id, status }: Props) {
   const router = useRouter();

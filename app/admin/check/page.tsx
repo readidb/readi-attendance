@@ -7,7 +7,8 @@ import { todayInSeoul } from "@/lib/dates";
 type Props = { searchParams: Promise<{ week?: string; c?: string }> };
 
 export default async function CheckPage({ searchParams }: Props) {
-  if (!(await requireAdmin())) return null;
+  const access = await requireAdmin("check");
+  if (!access) return <p className="adm-note">이 메뉴를 볼 권한이 없습니다. 전체 관리자에게 권한 설정을 요청하세요.</p>;
   const sp = await searchParams;
   const thisWeek = Engine.monday(todayInSeoul());
   const week = /^\d{4}-\d{2}-\d{2}$/.test(sp.week ?? "") ? Engine.monday(sp.week!) : Engine.addDays(thisWeek, -7);

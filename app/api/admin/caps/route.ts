@@ -8,7 +8,7 @@ const CAPS_HEAD = ["번호", "사용자ID", "부서", "직급", "사원번호", 
 
 export async function POST(request: NextRequest) {
   try {
-    if (!(await requireAdmin())) return unauthorized();
+    if (!(await requireAdmin("caps"))) return unauthorized();
     const body = (await request.json()) as { text?: unknown; preview?: unknown };
     if (typeof body.text !== "string" || !body.text.trim()) throw new ApiError("붙여넣은 내용이 없습니다.");
     if (body.text.length > 2_000_000) throw new ApiError("한 번에 붙여넣을 수 있는 양을 넘었습니다. 한 달씩 나눠 주세요.");

@@ -15,7 +15,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(new URL("/?error=invalid-key", request.url));
     }
     await setEmployeeSession(employee.recordId);
-    return NextResponse.redirect(new URL("/", request.url));
+    // 포탈로 바로 가는 링크 (…/?key=개인키&next=/admin). 다른 주소로는 보내지 않는다.
+    const next = request.nextUrl.searchParams.get("next") === "/admin" ? "/admin" : "/";
+    return NextResponse.redirect(new URL(next, request.url));
   } catch (error) {
     console.error(error);
     return NextResponse.redirect(new URL("/?error=server", request.url));

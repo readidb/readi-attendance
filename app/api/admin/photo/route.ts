@@ -5,7 +5,7 @@ import { photoUrl } from "@/lib/people";
 
 export async function GET(request: NextRequest) {
   try {
-    if (!(await requireAdmin())) return unauthorized();
+    if (!(await requireAdmin("people"))) return unauthorized();
     const url = await photoUrl(Number(request.nextUrl.searchParams.get("emp")));
     if (!url) return new NextResponse(null, { status: 404 });
     return NextResponse.redirect(url);

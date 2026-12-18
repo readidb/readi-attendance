@@ -8,7 +8,8 @@ type Props = { searchParams: Promise<{ tab?: string; st?: string; edit?: string;
 const stageTag = (s: string) => (s === "완료" ? "ok" : s === "복명서 대기" ? "warn" : s === "취소" ? "off" : "wait");
 
 export default async function TripsPage({ searchParams }: Props) {
-  if (!(await requireAdmin())) return null;
+  const access = await requireAdmin("trips");
+  if (!access) return <p className="adm-note">이 메뉴를 볼 권한이 없습니다. 전체 관리자에게 권한 설정을 요청하세요.</p>;
   const sp = await searchParams;
   const today = todayInSeoul();
   const tab = sp.tab === "out" ? "out" : "trip";

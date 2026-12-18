@@ -5,7 +5,7 @@ import { isIsoDate } from "@/lib/dates";
 
 export async function POST(request: NextRequest) {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireAdmin("trips");
     if (!admin) return unauthorized();
     const body = (await request.json()) as Record<string, unknown>;
     if (!isIsoDate(body.date)) throw new ApiError("날짜를 확인해 주세요.");

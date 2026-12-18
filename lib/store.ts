@@ -16,6 +16,13 @@ export const backend: "supabase" | "airtable" = explicit
   : (process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY ? "supabase" : "airtable");
 const sb = backend === "supabase";
 
+// 가오픈: 직원 신청은 기존 앱(Airtable)이 원본. 포탈 DB 쪽 앱에서 신청하면 Airtable에 안 남으므로 막는다.
+// 운영 전환 때 false로 바꾼다.
+export const SOFT_OPEN = true;
+function blockSoftOpen() {
+  if (sb && SOFT_OPEN) throw new ApiError("가오픈 기간입니다. 근태 신청은 기존 근태 앱(개인 링크)에서 해 주세요.", 409);
+}
+
 const text = (value: unknown): string => (value == null ? "" : String(value));
 const timeFormatter = new Intl.DateTimeFormat("en-GB", { timeZone: SEOUL_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function overtimeLabel(schedule: string, endAt: string, hours: number, reason: string): string {
@@ -178,6 +185,7 @@ export async function getFlexibleSchedule(employeeNo: number, date: string): Pro
 }
 
 export async function createFlexible(employee: Employee, date: string, schedule: string, note: string): Promise<void> {
+  blockSoftOpen();
   if ((await getFlexibleSchedule(employee.employeeNo, date)) !== null) {
     throw new ApiError("해당 날짜에 이미 등록된 유연근무 신청이 있습니다.", 409);
   }
@@ -206,6 +214,7 @@ export async function listOvertimeHours(employeeNo: number): Promise<Array<{ dat
 }
 
 export async function createOvertime(employee: Employee, input: { date: string; schedule: string; endTime: string; hours: number; internalMeal: boolean; externalMeal: boolean; weekendHoliday: boolean; reason: string }): Promise<void> {
+  blockSoftOpen();
   const duplicate = sb
     ? (await select("overtime_requests", { employee_id: eq(Number(employee.recordId)), work_date: eq(input.date), select: "id", limit: "1" })).length > 0
     : (await listRecords(TABLES.overtime, { filterByFormula: `AND(ARRAYJOIN({${FIELDS.overtime.employee}})=${formulaString(String(employee.employeeNo))},{${FIELDS.overtime.date}}=${formulaString(input.date)})`, maxRecords: 1 })).length > 0;
@@ -245,6 +254,7 @@ export async function listLeaves(employeeNo: number): Promise<Array<{ type: stri
 }
 
 export async function createLeave(employee: Employee, input: { type: string; startDate: string; endDate: string; days: number; reason: string; today: string }): Promise<void> {
+  blockSoftOpen();
   if (sb) {
     await insert("leave_requests", { employee_id: Number(employee.recordId), leave_type: input.type, start_date: input.startDate, end_date: input.endDate, used_days: input.days, reason: input.reason, legacy_source: null });
     return;

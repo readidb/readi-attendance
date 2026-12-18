@@ -15,8 +15,8 @@ const SECTIONS: Array<[string, Field[]]> = [
 const RANKS = ["사원", "주임", "대리", "과장", "차장", "부장", "이사", "상무", "전무", "지사장", "CEO"];
 const input: React.CSSProperties = { border: "1px solid var(--line)", borderRadius: 9, padding: "8px 10px", minWidth: 0, width: "100%", fontWeight: 400 };
 
-export default function PersonForm({ employeeNo, initial, depts, leave, year, status, hasPhoto }: {
-  employeeNo: number; initial: Record<string, string>; depts: string[]; leave: { granted: number; adjust: number; used: number }; year: number; status: string; hasPhoto: boolean;
+export default function PersonForm({ employeeNo, initial, depts, leave, year, status, hasPhoto, canWage }: {
+  employeeNo: number; initial: Record<string, string>; depts: string[]; leave: { granted: number; adjust: number; used: number }; year: number; status: string; hasPhoto: boolean; canWage: boolean;
 }) {
   const router = useRouter();
   const [v, setV] = useState(initial);
@@ -73,7 +73,7 @@ export default function PersonForm({ employeeNo, initial, depts, leave, year, st
         </div>
         <Link className="btn ghost" href="/admin/people">목록</Link>
       </div>
-      {SECTIONS.map(([title, fields]) => (
+      {SECTIONS.filter(([title]) => canWage || title !== "급여").map(([title, fields]) => (
         <section key={title} className="adm-panel pad" style={{ marginBottom: 14 }}>
           <h3 style={{ margin: "0 0 10px" }}>{title}</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>

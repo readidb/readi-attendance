@@ -91,6 +91,7 @@ export async function savePerson(admin: Admin, employeeNo: number, input: Record
     if (v !== String(before[k] ?? "")) { changes[k] = [String(before[k] ?? ""), v]; base[BASE_COL[k]] = v || (k === "attMode" ? "일반" : null); }
   }
   for (const k of CARD_KEYS) {
+    if (!(k in input) && k === "hourlyWage") continue; // 권한 없는 사람이 저장할 때 기존 값 유지
     const v = (input[k] ?? "").trim();
     check(k, v);
     if (v !== String(before[k] ?? "")) {
@@ -132,4 +133,22 @@ export async function photoUrl(employeeNo: number): Promise<string | null> {
   if (!rows[0]) return null;
   const cards = await select<{ photo: { path: string } | null }>("employee_hr_cards", { employee_id: eq(rows[0].id), select: "photo", limit: "1" });
   return cards[0]?.photo?.path ? signedFileUrl(cards[0].photo.path) : null;
+}
+
+/** 통상임금 일괄 입력: [{ key: 사번 또는 이름, wage }] */
+export async function saveWages(admin: Admin, rows: Array<{ key: string; wage: number }>): Promise<{ saved: number; unknown: string[] }> {
+  const emps = await select<{ id: number; employee_no: string; name: string; status: string }>("employees", { select: "id,employee_no,name,status" });
+  const unknown: string[] = [];
+  const payload: Row[] = [];
+  const history: Row[] = [];
+  for (const r of rows) {
+    const key = r.key.trim();
+    const hits = /^\d+$/.test(key) ? emps.filter((e) => e.employee_no === key) : emps.filter((e) => e.name === key && e.status !== "퇴사");
+    if (hits.length !== 1 || !Number.isInteger(r.wage) || r.wage < 0 || r.wage > 9_999_999) { unknown.push(key); continue; }
+    payload.push({ employee_id: hits[0].id, hourly_wage: r.wage, updated_at: new Date().toISOString(), updated_by: Number(admin.recordId) });
+    history.push({ employee_id: hits[0].id, changed_by: Number(admin.recordId), changes: { hourlyWage: ["", "(일괄 입력)"] } });
+  }
+  for (let i = 0; i < payload.length; i += 200) await upsert("employee_hr_cards", payload.slice(i, i + 200), "employee_id");
+  for (const h of history) await insert("employee_hr_history", h);
+  return { saved: payload.length, unknown };
 }

@@ -11,18 +11,20 @@ const LABEL: Record<string, string> = {
 };
 
 export default async function PersonPage({ params }: { params: Promise<{ no: string }> }) {
-  if (!(await requireAdmin())) return null;
+  const access = await requireAdmin("people");
+  if (!access) return <p className="adm-note">이 메뉴를 볼 권한이 없습니다. 전체 관리자에게 권한 설정을 요청하세요.</p>;
   const { no } = await params;
   const year = Number(todayInSeoul().slice(0, 4));
   const [people, depts] = await Promise.all([listPeople(year), listDepartments()]);
   const p = people.find((x) => String(x.employeeNo) === no);
   if (!p) notFound();
   const history = await personHistory(p.id);
-  const initial = Object.fromEntries([...BASE_KEYS, ...CARD_KEYS].map((k) => [k, String(p[k] ?? "")]));
+  const canWage = access.perms.includes("wage");
+  const initial = Object.fromEntries([...BASE_KEYS, ...CARD_KEYS].filter((k) => canWage || k !== "hourlyWage").map((k) => [k, String(p[k] ?? "")]));
   return (
     <>
       <div className="adm-head"><h1>인사기록 · {p.name}</h1></div>
-      <PersonForm employeeNo={p.employeeNo} initial={initial} depts={depts} leave={{ granted: p.leaveGranted, adjust: p.leaveAdjust, used: p.leaveUsed }} year={year} status={p.status} hasPhoto={p.hasPhoto} />
+      <PersonForm employeeNo={p.employeeNo} initial={initial} depts={depts} leave={{ granted: p.leaveGranted, adjust: p.leaveAdjust, used: p.leaveUsed }} year={year} status={p.status} hasPhoto={p.hasPhoto} canWage={canWage} />
       <h3 style={{ margin: "20px 0 8px" }}>수정 이력</h3>
       <div className="adm-panel">
         {history.length ? (

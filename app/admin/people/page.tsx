@@ -1,5 +1,6 @@
 import Link from "next/link";
 import CopyTsv from "@/components/admin/CopyTsv";
+import WagePaste from "@/components/admin/WagePaste";
 import { requireAdmin } from "@/lib/admin";
 import { todayInSeoul } from "@/lib/dates";
 import { completeness, GAP_KEYS, listPeople, type Person } from "@/lib/people";
@@ -7,7 +8,8 @@ import { completeness, GAP_KEYS, listPeople, type Person } from "@/lib/people";
 type Props = { searchParams: Promise<{ status?: string; dept?: string; gap?: string; q?: string }> };
 
 export default async function PeoplePage({ searchParams }: Props) {
-  if (!(await requireAdmin())) return null;
+  const access = await requireAdmin("people");
+  if (!access) return <p className="adm-note">이 메뉴를 볼 권한이 없습니다. 전체 관리자에게 권한 설정을 요청하세요.</p>;
   const sp = await searchParams;
   const year = Number(todayInSeoul().slice(0, 4));
   const all = await listPeople(year);
@@ -33,6 +35,7 @@ export default async function PeoplePage({ searchParams }: Props) {
         </form>
         <CopyTsv text={tsv} />
       </div>
+      {access.perms.includes("wage") && <div style={{ marginBottom: 12 }}><WagePaste /></div>}
       <p className="adm-note">인사기록카드를 대신합니다. 관리자만 볼 수 있습니다. 재직상태(퇴사 처리)는 DB 보호 규칙상 이 화면에서 바꿀 수 없어, 필요하면 요청해 주세요.</p>
       <div className="chips">
         {["재직중", "휴직", "퇴사", "전체"].map((x) => <Link key={x} className="chip" aria-current={status === x ? "true" : undefined} href={link({ status: x })}>{x}<b>{x === "전체" ? all.length : all.filter((p) => p.status === x).length}</b></Link>)}
@@ -46,13 +49,14 @@ export default async function PeoplePage({ searchParams }: Props) {
       </div>
       <div className="adm-panel">
         <table className="adm-table">
-          <thead><tr><th>직원</th><th>직급</th><th>입사일</th><th>휴대전화</th><th>이메일</th><th>연차 잔여</th><th>채움</th></tr></thead>
+          <thead><tr><th>직원</th><th>직급</th><th>입사일</th><th>휴대전화</th><th>이메일</th><th>연차 잔여</th>{access.perms.includes("wage") && <th>시급</th>}<th>채움</th></tr></thead>
           <tbody>
             {list.map((p) => (
               <tr key={p.id}>
                 <td><Link href={`/admin/people/${p.employeeNo}`}><b>{p.name}</b></Link><div className="dim">{p.department} · {p.employeeNo}{p.attMode !== "일반" ? ` · ${p.attMode}` : ""}</div></td>
                 <td>{p.position}</td><td className="mono">{p.hireDate || "—"}</td><td className="mono">{p.phone || "—"}</td><td className="dim">{p.email || "—"}</td>
                 <td className="mono">{remain(p)}일<div className="dim">부여 {p.leaveGranted + p.leaveAdjust} · 사용 {p.leaveUsed}</div></td>
+                {access.perms.includes("wage") && <td className="mono">{p.hourlyWage ? Number(p.hourlyWage).toLocaleString("ko-KR") : <span className="dim">—</span>}</td>}
                 <td><span className={`tag ${completeness(p) >= 80 ? "ok" : completeness(p) >= 40 ? "wait" : "warn"}`}>{completeness(p)}%</span></td>
               </tr>
             ))}

@@ -6,7 +6,7 @@ import { reportHTML } from "@/lib/report";
 // 확인서 인쇄 화면: ?month=2026-12&emp=37633 (emp=all 이면 대상자 전체)
 export async function GET(request: NextRequest) {
   try {
-    if (!(await requireAdmin())) return unauthorized();
+    if (!(await requireAdmin("close"))) return unauthorized();
     const month = request.nextUrl.searchParams.get("month") ?? "";
     if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ ok: false, message: "월을 확인해 주세요." }, { status: 400 });
     const emp = request.nextUrl.searchParams.get("emp") ?? "all";

@@ -10,20 +10,39 @@ import type { EngineCaps, EngineDay, EngineMonthRow, EngineRequest } from "@/lib
 import { backend } from "@/lib/store";
 import { eq, insert, removeRows, select, signedFileUrl, update, uploadFile, upsert } from "@/lib/supabase";
 
-export interface Admin { recordId: string; employeeNo: number; name: string; role: "admin" }
+/** 포탈 메뉴 권한. 전체 관리자(employees.system_role = 'admin')는 전부 가진다. */
+export const PERMS = [
+  ["check", "근태 대조"], ["trips", "출장·외근"], ["requests", "신청 관리"], ["close", "월 정산·서명"],
+  ["people", "인사기록"], ["wage", "통상임금 보기·입력"], ["caps", "CAPS 입력·Airtable 동기화"], ["settings", "권한 설정"],
+] as const;
+export type PermKey = (typeof PERMS)[number][0];
+export interface Admin { recordId: string; employeeNo: number; name: string; superAdmin: boolean; roleName: string; perms: PermKey[] }
 
-// 관리자 확인: 쿠키 → employees 한 번 조회. 같은 요청 안에서는 결과를 재사용.
-export const requireAdmin = cache(async (): Promise<Admin | null> => {
+// 쿠키 → 직원 1건 + (일반 관리자면) 역할 권한. 같은 요청 안에서는 결과를 재사용.
+const loadAccess = cache(async (): Promise<Admin | null> => {
   await connection(); // 빌드 때 미리 그리지 않고, 요청마다 새로 읽는다
   if (backend !== "supabase") return null;
   const id = await sessionRecordId();
   if (!id || !/^\d+$/.test(id)) return null;
-  const rows = await select<{ id: number; employee_no: string; name: string; status: string | null; system_role: string; account_enabled: boolean }>(
-    "employees", { id: eq(id), select: "id,employee_no,name,status,system_role,account_enabled", limit: "1" });
+  const rows = await select<{ id: number; employee_no: string; name: string; status: string | null; system_role: string; account_enabled: boolean; portal_user_roles: { portal_roles: { name: string; portal_role_permissions: Array<{ perm_key: string }> } | null } | null }>(
+    "employees", { id: eq(id), select: "id,employee_no,name,status,system_role,account_enabled,portal_user_roles(portal_roles(name,portal_role_permissions(perm_key)))", limit: "1" });
   const r = rows[0];
-  if (!r || r.status !== "재직중" || !r.account_enabled || r.system_role !== "admin") return null;
-  return { recordId: String(r.id), employeeNo: Number(r.employee_no), name: r.name, role: "admin" };
+  if (!r || r.status !== "재직중" || !r.account_enabled) return null;
+  const base = { recordId: String(r.id), employeeNo: Number(r.employee_no), name: r.name };
+  if (r.system_role === "admin") return { ...base, superAdmin: true, roleName: "전체 관리자", perms: PERMS.map(([k]) => k) };
+  const role = r.portal_user_roles?.portal_roles;
+  const valid = new Set<string>(PERMS.map(([k]) => k));
+  // 권한 설정은 전체 관리자만 (스스로 권한을 늘리는 것을 막기 위해 역할로는 줄 수 없음)
+  const perms = (role?.portal_role_permissions ?? []).map((p) => p.perm_key).filter((k): k is PermKey => valid.has(k) && k !== "settings");
+  return perms.length ? { ...base, superAdmin: false, roleName: role?.name ?? "", perms } : null;
 });
+
+/** 포탈 접근 확인. perm을 주면 그 메뉴 권한까지 확인한다. */
+export async function requireAdmin(perm?: PermKey): Promise<Admin | null> {
+  const a = await loadAccess();
+  if (!a) return null;
+  return !perm || a.perms.includes(perm) ? a : null;
+}
 
 /* ---------- 직원 ---------- */
 export interface StaffRow { id: number; employeeNo: number; name: string; department: string; position: string; status: string; attMode: string; attFrom: string | null; attTo: string | null }
@@ -136,6 +155,8 @@ export const ISSUES = [
   ["miss", "지문 누락"], ["noreq", "신청 없음"], ["over", "신청 > 지문"], ["conflict", "휴가인데 출근"], ["nocaps", "CAPS에 없음"],
 ] as const;
 
+export interface Review { state: "auto" | "review" | "wait"; note: string }
+
 /** 기간의 CAPS·신청·출장·휴일로 판정 엔진을 만든다 (근태 대조·월 정산 공용) */
 export async function engineFor(from: string, to: string) {
   const staff = await listStaff();
@@ -156,6 +177,7 @@ export async function engineFor(from: string, to: string) {
   });
   const requests: EngineRequest[] = reqs.flatMap((r): EngineRequest[] => {
     if (r.kind === "flexible") return [];
+    // 기본은 인정. 잔업 중 CAPS와 안 맞는 '신청' 건은 아래 자동 대조 뒤 '신청'(미확인)으로 돌린다
     const status = r.status === "반려" || r.status === "취소" ? r.status : "확인";
     if (r.kind === "overtime") {
       const m = r.detail.match(/^(\S+)\s→\s(\+?\d{2}:\d{2})/);
@@ -173,14 +195,46 @@ export async function engineFor(from: string, to: string) {
       requests.push({ id: `trip-${t.code}-${m.employeeNo}`, emp: m.employeeNo, type: t.tripType, from: t.startDate, to: t.endDate, status: t.status === "취소" ? "취소" : "확인", in: t.departTime ?? undefined, reason: `${t.code} ${t.purpose}`, src: "출장" });
     }
   }
-  const eng = Engine.build({
+  const build = () => Engine.build({
     employees: staff.map((s) => ({ id: s.employeeNo, name: s.name, dept: s.department, rank: s.position, status: s.status, attMode: s.attMode, attFrom: s.attFrom ?? undefined, attTo: s.attTo ?? undefined, flatOverride: cardBy.get(s.id)?.flat_override ?? undefined })),
     holidays: hol.map((h) => ({ date: h.holiday_date, name: h.name })),
     caps: capsRows,
     requests,
   });
+  let eng = build();
+  // 앱 신청 ↔ CAPS 자동 대조: 일치하면 자동 통과, 아니면 검토 필요 (잔업은 확인 전까지 정산 제외)
+  const capsMap = new Map(capsRows.map((c) => [`${c.emp}|${c.date}`, c]));
+  const reviews = new Map<string, Review>();
+  for (const r of reqs) {
+    if (r.status === "반려" || r.status === "취소") continue;
+    const cap = capsMap.get(`${r.employeeNo}|${r.from}`);
+    if (r.kind === "overtime") {
+      if (!cap) { reviews.set(r.key, { state: "wait", note: "CAPS 기록 전" }); continue; }
+      const o = eng.day(r.employeeNo, r.from).ots.find((x) => x.r.id === r.key);
+      if (o && o.finH >= o.reqH) reviews.set(r.key, { state: "auto", note: `CAPS ${cap.out ?? "—"} 퇴근 · ${o.finH}h 일치` });
+      else reviews.set(r.key, { state: "review", note: `신청 ${o?.reqH ?? r.hours}h · CAPS 기준 ${o?.finH ?? 0}h (퇴근 ${cap.out ?? "기록 없음"})` });
+    } else if (r.kind === "flexible") {
+      if (!cap) { reviews.set(r.key, { state: "wait", note: "CAPS 기록 전" }); continue; }
+      const [start, end] = (r.detail.match(/\d{1,2}:\d{2}/g) ?? []);
+      const okIn = !!cap.in && !!start && cap.in <= start.padStart(5, "0");
+      const okOut = !cap.out || !end || cap.out >= end.padStart(5, "0");
+      reviews.set(r.key, okIn && okOut ? { state: "auto", note: `출근 ${cap.in} · 퇴근 ${cap.out ?? "—"}` } : { state: "review", note: `신청 ${r.detail} · CAPS ${cap.in ?? "출근 없음"} ~ ${cap.out ?? "퇴근 없음"}` });
+    } else if (r.kind === "leave") {
+      let conflict = false;
+      for (let d = r.from, g = 0; d <= r.to && g < 60; d = Engine.addDays(d, 1), g++) if (eng.day(r.employeeNo, d).chkCat === "conflict") conflict = true;
+      reviews.set(r.key, conflict ? { state: "review", note: "휴가일에 출퇴근 기록 있음" } : { state: "auto", note: "" });
+    } else {
+      reviews.set(r.key, { state: "auto", note: "" });
+    }
+  }
+  let changed = false;
+  for (const q of requests) {
+    const src = reqs.find((r) => r.key === q.id);
+    if (src?.kind === "overtime" && src.status === "신청" && reviews.get(q.id)?.state !== "auto") { q.status = "신청"; changed = true; }
+  }
+  if (changed) eng = build();
   const wages = new Map(staff.map((s) => [s.employeeNo, cardBy.get(s.id)?.hourly_wage ?? null]));
-  return { eng, staff, capsRows, requests, wages };
+  return { eng, staff, capsRows, requests, wages, reviews };
 }
 
 export async function crossCheck(from: string, to: string): Promise<{ rows: CheckRow[]; lastCaps: string | null }> {
@@ -364,4 +418,62 @@ export async function signoffUrl(month: string, employeeNo: number): Promise<str
   if (!staff) return null;
   const rows = await select<{ file: TripFile }>("overtime_signoffs", { employee_id: eq(staff.id), month: eq(month), select: "file", limit: "1" });
   return rows[0] ? signedFileUrl(rows[0].file.path) : null;
+}
+
+/* ---------- 권한 설정 (전체 관리자 전용) ---------- */
+export const ROLE_PERMS = PERMS.filter(([k]) => k !== "settings");
+export interface RoleRow { id: number; name: string; description: string; perms: string[]; members: Array<{ employeeNo: number; name: string; department: string }> }
+
+export async function listRoles(): Promise<{ roles: RoleRow[]; supers: Array<{ employeeNo: number; name: string }> }> {
+  const [roles, links, staff, supers] = await Promise.all([
+    select<{ id: number; name: string; description: string; portal_role_permissions: Array<{ perm_key: string }> }>("portal_roles", { select: "id,name,description,portal_role_permissions(perm_key)", order: "id" }),
+    select<{ employee_id: number; role_id: number }>("portal_user_roles", { select: "employee_id,role_id" }),
+    listStaff(),
+    select<{ employee_no: string; name: string }>("employees", { system_role: "eq.admin", select: "employee_no,name" }),
+  ]);
+  const byId = new Map(staff.map((s) => [s.id, s]));
+  return {
+    roles: roles.map((r) => ({
+      id: r.id, name: r.name, description: r.description, perms: r.portal_role_permissions.map((p) => p.perm_key),
+      members: links.filter((l) => l.role_id === r.id).map((l) => byId.get(l.employee_id)).filter((s): s is StaffRow => !!s).map((s) => ({ employeeNo: s.employeeNo, name: s.name, department: s.department })),
+    })),
+    supers: supers.map((x) => ({ employeeNo: Number(x.employee_no), name: x.name })),
+  };
+}
+
+export async function saveRole(input: { id?: number; name: string; description: string; perms: string[] }): Promise<number> {
+  const name = input.name.trim();
+  if (!name || name.length > 40) throw new ApiError("역할 이름을 1~40자로 넣어 주세요.");
+  const valid = new Set<string>(ROLE_PERMS.map(([k]) => k));
+  const perms = [...new Set(input.perms)].filter((p) => valid.has(p));
+  let id = input.id;
+  try {
+    if (id) {
+      if (!(await update("portal_roles", { id: eq(id) }, { name, description: input.description.trim().slice(0, 200) }))) throw new ApiError("역할을 찾지 못했습니다.", 404);
+    } else {
+      id = (await insert<{ id: number }>("portal_roles", { name, description: input.description.trim().slice(0, 200) })).id;
+    }
+  } catch (error) {
+    if (error instanceof Error && /이미 같은 내용/.test(error.message)) throw new ApiError("같은 이름의 역할이 있습니다.", 409);
+    throw error;
+  }
+  await removeRows("portal_role_permissions", { role_id: eq(id) });
+  if (perms.length) await upsert("portal_role_permissions", perms.map((p) => ({ role_id: id, perm_key: p })), "role_id,perm_key");
+  return id;
+}
+
+export async function deleteRole(id: number): Promise<void> {
+  await removeRows("portal_roles", { id: eq(id) });
+}
+
+export async function assignRole(admin: Admin, employeeNo: number, roleId: number | null): Promise<void> {
+  const s = (await listStaff()).find((x) => x.employeeNo === employeeNo);
+  if (!s) throw new ApiError("직원을 찾지 못했습니다.", 404);
+  if (roleId === null) { await removeRows("portal_user_roles", { employee_id: eq(s.id) }); return; }
+  await upsert("portal_user_roles", [{ employee_id: s.id, role_id: roleId, assigned_by: Number(admin.recordId), assigned_at: new Date().toISOString() }], "employee_id");
+}
+
+/** 신청 관리용: 기간의 신청별 자동 대조 결과 */
+export async function requestReviews(from: string, to: string): Promise<Map<string, Review>> {
+  return (await engineFor(from, to)).reviews;
 }

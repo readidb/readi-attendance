@@ -4,7 +4,7 @@ import { requireAdmin, setRequestStatus, type RequestKind } from "@/lib/admin";
 
 export async function PATCH(request: NextRequest) {
   try {
-    if (!(await requireAdmin())) return unauthorized();
+    if (!(await requireAdmin("requests"))) return unauthorized();
     const body = (await request.json()) as Record<string, unknown>;
     const kind = body.kind as RequestKind;
     const id = Number(body.id);

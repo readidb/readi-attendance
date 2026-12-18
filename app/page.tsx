@@ -6,15 +6,15 @@ import { todayInSeoul } from "@/lib/dates";
 import type { DashboardData } from "@/lib/types";
 
 type Props = {
-  searchParams: Promise<{ key?: string | string[]; error?: string }>;
+  searchParams: Promise<{ key?: string | string[]; error?: string; next?: string }>;
 };
 
 export default async function Page({ searchParams }: Props) {
-  const { key, error } = await searchParams;
+  const { key, error, next } = await searchParams;
   // Explicit personal links always authenticate and replace the session in the route handler.
   if (key !== undefined) {
     if (typeof key !== "string" || !key.trim() || key.length > 200) redirect("/api/auth");
-    redirect(`/api/auth?key=${encodeURIComponent(key.trim())}`);
+    redirect(`/api/auth?key=${encodeURIComponent(key.trim())}${next === "/admin" ? "&next=/admin" : ""}`);
   }
 
   const initialError = error === "invalid-key"

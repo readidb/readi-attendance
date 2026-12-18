@@ -5,7 +5,7 @@ import { requireAdmin, saveSignoff, signoffUrl } from "@/lib/admin";
 // 서명본 올리기 (multipart: month, emp, file)
 export async function POST(request: NextRequest) {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireAdmin("close");
     if (!admin) return unauthorized();
     const form = await request.formData();
     const month = String(form.get("month") ?? "");
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
 // 서명본 열기: ?month=&emp=
 export async function GET(request: NextRequest) {
   try {
-    if (!(await requireAdmin())) return unauthorized();
+    if (!(await requireAdmin("close"))) return unauthorized();
     const url = await signoffUrl(request.nextUrl.searchParams.get("month") ?? "", Number(request.nextUrl.searchParams.get("emp")));
     if (!url) return NextResponse.json({ ok: false, message: "서명본이 없습니다." }, { status: 404 });
     return NextResponse.redirect(url);
