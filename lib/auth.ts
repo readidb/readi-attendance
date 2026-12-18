@@ -72,6 +72,13 @@ export async function clearEmployeeSession(): Promise<void> {
   cookieStore.delete(COOKIE_NAME);
 }
 
+/** 세션 쿠키에 든 직원 ID만 꺼낸다 (DB 조회 없음) */
+export async function sessionRecordId(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(COOKIE_NAME)?.value;
+  return (token ? decodeSession(token) : null)?.employeeRecordId ?? null;
+}
+
 export async function requireActiveEmployee(): Promise<Employee | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(COOKIE_NAME)?.value;

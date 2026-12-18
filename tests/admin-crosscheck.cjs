@@ -32,11 +32,12 @@ function load(file) {
   const req = (name) => {
     if (name === 'server-only') return {};
     if (name === 'next/server') return { connection: async () => {} };
-    if (name === '@/lib/auth') return { requireActiveEmployee: async () => ({ recordId: '3', employeeNo: 37633, name: '박종성' }) };
+    if (name === '@/lib/auth') return { sessionRecordId: async () => '3' };
+    if (name === 'react') return { cache: (fn) => fn };
     if (name === '@/lib/store') return { backend: 'supabase' };
     if (name === '@/lib/supabase') return {
       eq: (v) => `eq.${v}`,
-      select: async (table) => (table === 'employees' && false ? [] : (tables[table] || []).map((r) => (table === 'employees' ? { ...r, system_role: r.id === 3 ? 'admin' : 'user' } : r))),
+      select: async (table) => (table === 'employees' && false ? [] : (tables[table] || []).map((r) => (table === 'employees' ? { ...r, system_role: r.id === 3 ? 'admin' : 'user', account_enabled: true } : r))),
       update: async (table, filter, values) => { updates.push({ table, filter, values }); return 1; },
       upsert: async (table, rows) => { updates.push({ table, rows }); return rows.length; },
     };
@@ -69,6 +70,7 @@ function load(file) {
   assert.equal(admin.tripStage(trips[0], '2026-12-18'), '복명서 대기');
   assert.equal(trips[0].members[0].name, '서준영');
   assert.equal(await admin.nextTripCode('2026-12-20'), 'BT-2612-02');
+  await assert.rejects(admin.saveTrip({ recordId: '3' }, { tripType: '국내출장', startDate: '2026-12-20', endDate: '2026-12-20', departTime: null, returnTime: null, purpose: '', place: '', memo: '', memberNos: [37643] }, { report: { size: 10 } }), /복명서는/, 'report not allowed at registration');
   await admin.setRequestStatus('overtime', 1, '확인', 1);
   assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
   const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);

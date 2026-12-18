@@ -59,7 +59,7 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
         <Link className="btn ghost" href="/admin/trips">닫기</Link>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
-        <label style={field}>출장 코드<input style={input} value={v.code} onChange={set("code")} readOnly={!isNew} placeholder="비우면 자동 (BT-연월-번호)" /></label>
+        <div style={field}>출장 코드<div style={{ ...input, background: "var(--background)", color: "var(--muted)" }}>{isNew ? "저장하면 자동으로 붙습니다" : v.code}</div></div>
         <label style={field}>유형<select style={input} value={v.tripType} onChange={set("tripType")}><option>국내출장</option><option>해외출장</option></select></label>
         <label style={field}>시작일<input style={input} type="date" value={v.startDate} onChange={(e) => setV({ ...v, startDate: e.target.value, endDate: v.endDate < e.target.value ? e.target.value : v.endDate })} required /></label>
         <label style={field}>종료일<input style={input} type="date" value={v.endDate} onChange={set("endDate")} required /></label>
@@ -72,8 +72,10 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
         <label style={field}>장소<input style={input} value={v.place} onChange={set("place")} /></label>
         <label style={field}>출장 계획서 {v.hasPlan && <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=plan`} target="_blank" rel="noopener">· 현재 파일 보기</a>}
           <input style={input} type="file" onChange={(e) => setPlan(e.target.files?.[0] ?? null)} /></label>
-        <label style={field}>복명서 {v.hasReport && <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=report`} target="_blank" rel="noopener">· 현재 파일 보기</a>}
-          <input style={input} type="file" onChange={(e) => setReport(e.target.files?.[0] ?? null)} /></label>
+        {!isNew && (
+          <label style={field}>복명서 <span className="dim" style={{ fontWeight: 400 }}>(다녀온 뒤 첨부)</span> {v.hasReport && <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=report`} target="_blank" rel="noopener">· 현재 파일 보기</a>}
+            <input style={input} type="file" onChange={(e) => setReport(e.target.files?.[0] ?? null)} /></label>
+        )}
         <label style={{ ...field, gridColumn: "1 / -1" }}>메모<textarea style={{ ...input, minHeight: 60 }} value={v.memo} onChange={set("memo")} /></label>
       </div>
       <div className="acts" style={{ marginTop: 14 }}>

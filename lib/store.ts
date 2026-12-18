@@ -39,6 +39,7 @@ const EMP_COLS = "id,employee_no,name,position,status,departments(department_nam
 const LEAVE_COUNTED = ["연차", "오전반차", "오후반차"];
 
 async function withBalances(row: EmployeeRow): Promise<Employee> {
+  idCache.set(Number(row.employee_no), row.id);
   const year = new Date().toLocaleString("en-CA", { timeZone: SEOUL_TIME_ZONE }).slice(0, 4);
   const [balances, leaves, overtime] = await Promise.all([
     select<{ granted_days: number; adjustment_days: number }>("leave_balances", { employee_id: eq(row.id), year: eq(year), select: "granted_days,adjustment_days" }),
@@ -63,9 +64,13 @@ async function withBalances(row: EmployeeRow): Promise<Employee> {
 }
 
 /** 사번 → employees.id (쓰기용) */
+const idCache = new Map<number, number>(); // 사번 → id 는 바뀌지 않으므로 서버가 떠 있는 동안 기억
 async function employeeId(employeeNo: number): Promise<number> {
+  const known = idCache.get(employeeNo);
+  if (known) return known;
   const rows = await select<{ id: number }>("employees", { employee_no: eq(employeeNo), select: "id", limit: "1" });
   if (!rows[0]) throw new ApiError("직원 정보를 찾지 못했습니다.", 404);
+  idCache.set(employeeNo, rows[0].id);
   return rows[0].id;
 }
 const empFilter = async (employeeNo: number) => ({ employee_id: eq(await employeeId(employeeNo)) });

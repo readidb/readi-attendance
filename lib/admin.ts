@@ -3,33 +3,37 @@ import "server-only";
 // 포탈 관리자(/admin) 데이터: Supabase 전용. 직원 앱과 같은 세션을 쓰고, 관리자 여부는 employees.system_role로 판단.
 import { connection } from "next/server";
 import { ApiError } from "@/lib/api";
-import { requireActiveEmployee } from "@/lib/auth";
+import { cache } from "react";
+import { sessionRecordId } from "@/lib/auth";
 import * as Engine from "@/lib/engine.js";
 import type { EngineCaps, EngineDay, EngineRequest } from "@/lib/engine";
 import { backend } from "@/lib/store";
 import { eq, insert, removeRows, select, update, uploadFile, upsert } from "@/lib/supabase";
-import type { Employee } from "@/lib/types";
 
-export type Admin = Employee & { role: "admin" };
+export interface Admin { recordId: string; employeeNo: number; name: string; role: "admin" }
 
-export async function requireAdmin(): Promise<Admin | null> {
+// 관리자 확인: 쿠키 → employees 한 번 조회. 같은 요청 안에서는 결과를 재사용.
+export const requireAdmin = cache(async (): Promise<Admin | null> => {
   await connection(); // 빌드 때 미리 그리지 않고, 요청마다 새로 읽는다
   if (backend !== "supabase") return null;
-  const employee = await requireActiveEmployee();
-  if (!employee) return null;
-  const rows = await select<{ system_role: string }>("employees", { id: eq(employee.recordId), select: "system_role", limit: "1" });
-  return rows[0]?.system_role === "admin" ? { ...employee, role: "admin" } : null;
-}
+  const id = await sessionRecordId();
+  if (!id || !/^\d+$/.test(id)) return null;
+  const rows = await select<{ id: number; employee_no: string; name: string; status: string | null; system_role: string; account_enabled: boolean }>(
+    "employees", { id: eq(id), select: "id,employee_no,name,status,system_role,account_enabled", limit: "1" });
+  const r = rows[0];
+  if (!r || r.status !== "재직중" || !r.account_enabled || r.system_role !== "admin") return null;
+  return { recordId: String(r.id), employeeNo: Number(r.employee_no), name: r.name, role: "admin" };
+});
 
 /* ---------- 직원 ---------- */
 export interface StaffRow { id: number; employeeNo: number; name: string; department: string; position: string; status: string; attMode: string; attFrom: string | null; attTo: string | null }
-export async function listStaff(): Promise<StaffRow[]> {
+export const listStaff = cache(async (): Promise<StaffRow[]> => {
   const rows = await select<{ id: number; employee_no: string; name: string; position: string | null; status: string | null; att_mode: string; att_from: string | null; att_to: string | null; departments: { department_name: string } | null }>(
     "employees", { select: "id,employee_no,name,position,status,att_mode,att_from,att_to,departments(department_name)", order: "employee_no" });
   return rows
     .filter((r) => /^\d+$/.test(r.employee_no))
     .map((r) => ({ id: r.id, employeeNo: Number(r.employee_no), name: r.name, department: r.departments?.department_name ?? "", position: r.position ?? "", status: r.status ?? "재직중", attMode: r.att_mode, attFrom: r.att_from, attTo: r.att_to }));
-}
+});
 
 /* ---------- 신청 ---------- */
 export type RequestKind = "overtime" | "leave" | "flexible" | "outside";
@@ -217,7 +221,7 @@ export function tripStage(t: Trip, today: string): (typeof TRIP_STAGES)[number] 
   return "예정";
 }
 
-export async function listTrips(from?: string, to?: string): Promise<Trip[]> {
+export const listTrips = cache(async (from?: string, to?: string): Promise<Trip[]> => {
   const filter: Record<string, string> = { select: "code,trip_type,start_date,end_date,depart_time,return_time,purpose,place,memo,status,plan_file,report_file,created_at,business_trip_members(employee_id)", order: "start_date.desc" };
   if (from && to) { filter.start_date = `lte.${to}`; filter.end_date = `gte.${from}`; }
   const [rows, staff] = await Promise.all([
@@ -231,7 +235,7 @@ export async function listTrips(from?: string, to?: string): Promise<Trip[]> {
     purpose: r.purpose, place: r.place, memo: r.memo, status: r.status, planFile: r.plan_file, reportFile: r.report_file, createdAt: r.created_at,
     members: r.business_trip_members.map((m) => { const s = byId.get(m.employee_id); return { id: m.employee_id, employeeNo: s?.employeeNo ?? 0, name: s?.name ?? `#${m.employee_id}`, department: s?.department ?? "" }; }),
   }));
-}
+});
 
 export async function nextTripCode(startDate: string): Promise<string> {
   const pre = `BT-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-`;
@@ -256,9 +260,11 @@ export async function saveTrip(admin: Admin, input: TripInput, files: { plan?: F
   const staff = await listStaff();
   const ids = input.memberNos.map((no) => staff.find((s) => s.employeeNo === no)?.id).filter((x): x is number => !!x);
   if (!ids.length) throw new ApiError("인원을 한 명 이상 넣어 주세요.");
+  // 코드는 항상 자동 부여 (수정할 때만 기존 코드를 받는다)
   const existing = input.code ? (await listTrips()).find((t) => t.code === input.code) : undefined;
-  const code = existing?.code ?? (input.code || (await nextTripCode(input.startDate)));
-  if (!/^[A-Za-z0-9-]+$/.test(code)) throw new ApiError("출장 코드는 영문·숫자·하이픈만 쓸 수 있습니다.");
+  if (input.code && !existing) throw new ApiError("출장을 찾지 못했습니다.", 404);
+  if (!existing && files.report) throw new ApiError("복명서는 출장을 등록한 뒤 다녀와서 첨부해 주세요.");
+  const code = existing?.code ?? (await nextTripCode(input.startDate));
   const row: Record<string, unknown> = {
     trip_type: input.tripType, start_date: input.startDate, end_date: input.endDate, depart_time: input.departTime, return_time: input.returnTime,
     purpose: input.purpose, place: input.place, memo: input.memo, updated_at: new Date().toISOString(),
