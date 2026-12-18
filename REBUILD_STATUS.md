@@ -60,3 +60,7 @@
 - 세션 쿠키 이름을 저장소별로 분리(readi_session / readi_session_v2).
 - 필요 환경변수(미리보기 전용): DATA_BACKEND=supabase, SUPABASE_URL, SUPABASE_SECRET_KEY(Secret).
 - 확인: tsc, eslint, tests/regression.cjs 통과. tests/personal-links.cjs는 main에서도 실패하던 기존 상태.
+- 저장소 선택: DATA_BACKEND가 없으면 SUPABASE_URL·SUPABASE_SECRET_KEY가 있을 때만 Supabase. **전환 전까지 Production에는 Supabase 변수를 넣지 않는다.**
+- 미리보기 세션 비밀값: SESSION_SECRET → SESSION_SECRET_test → (미리보기 한정) Supabase 키에서 파생.
+- service_role 권한은 10월 설계에서 회수되어 있어, 앱에 필요한 최소 권한만 20261218020000 마이그레이션으로 부여.
+- /api/health: 설정 여부(true/false)와 배포 커밋만 표시.
