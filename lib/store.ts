@@ -3,6 +3,7 @@ import "server-only";
 // 근태 데이터 저장소. DATA_BACKEND=supabase 이면 포탈 DB(Supabase), 아니면 기존 Airtable.
 // 화면·API·계산 규칙은 그대로 두고 읽기/쓰기만 이 파일에서 갈라진다.
 import { ApiError } from "@/lib/api";
+import { SOFT_OPEN, usesSupabase } from "@/lib/mode";
 import { createRecord, formulaString, getRecord, listRecords, selectName } from "@/lib/airtable";
 import { FIELDS, SEOUL_TIME_ZONE, TABLES } from "@/lib/constants";
 import { eq, insert, select, SupabaseConflict } from "@/lib/supabase";
@@ -10,15 +11,10 @@ import { weekBounds } from "@/lib/dates";
 import type { Employee, Notice, RequestItem } from "@/lib/types";
 
 // DATA_BACKEND로 정하고, 값이 없으면 Supabase 접속정보가 있을 때만 Supabase (운영 환경에는 Supabase 정보를 두지 않음)
-const explicit = process.env.DATA_BACKEND;
-export const backend: "supabase" | "airtable" = explicit
-  ? (explicit === "supabase" ? "supabase" : "airtable")
-  : (process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY ? "supabase" : "airtable");
+export const backend: "supabase" | "airtable" = usesSupabase() ? "supabase" : "airtable";
 const sb = backend === "supabase";
 
 // 가오픈: 직원 신청은 기존 앱(Airtable)이 원본. 포탈 DB 쪽 앱에서 신청하면 Airtable에 안 남으므로 막는다.
-// 운영 전환 때 false로 바꾼다.
-export const SOFT_OPEN = true;
 function blockSoftOpen() {
   if (sb && SOFT_OPEN) throw new ApiError("가오픈 기간입니다. 근태 신청은 기존 근태 앱(개인 링크)에서 해 주세요.", 409);
 }

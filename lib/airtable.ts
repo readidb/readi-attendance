@@ -1,5 +1,6 @@
 import "server-only";
 
+import { airtableReadOnly } from "@/lib/mode";
 import type { AirtableRecord } from "@/lib/types";
 
 const AIRTABLE_API = "https://api.airtable.com/v0";
@@ -101,6 +102,7 @@ export async function createRecord(
   baseId?: string,
   token?: string,
 ): Promise<AirtableRecord> {
+  if (airtableReadOnly()) throw new Error("가오픈 기간: 이 환경에서는 Airtable에 쓰지 않습니다. 기존 앱에서 진행해 주세요.");
   const response = await airtableFetch(tableId, {
     method: "POST",
     body: JSON.stringify({ records: [{ fields }], typecast: false, returnFieldsByFieldId: true }),
@@ -116,6 +118,7 @@ export async function updateRecord(
   baseId?: string,
   token?: string,
 ): Promise<AirtableRecord> {
+  if (airtableReadOnly()) throw new Error("가오픈 기간: 이 환경에서는 Airtable에 쓰지 않습니다. 기존 앱에서 진행해 주세요.");
   const response = await airtableFetch(`${tableId}/${recordId}`, {
     method: "PATCH",
     body: JSON.stringify({ fields, typecast: false, returnFieldsByFieldId: true }),
