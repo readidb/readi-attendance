@@ -49,3 +49,14 @@
 도메인 연결/기존 프로젝트 소스 연결 중 실제 가능한 방법을 Vercel 설정에서 재확인하고,
 중단 가능성, 이전 배포로의 롤백, 환경변수 복사, Airtable 영향과 개인키 유지 여부를
 구체화한 후 사용자 승인 전에는 어떠한 Production 변경도 하지 않는다.
+
+# portal 브랜치 — 포탈 DB(Supabase) 전환 (2026-12-18)
+
+- `DATA_BACKEND=supabase` 일 때만 Supabase(readi-portal)에 읽고 쓴다. 값이 없으면 기존 Airtable 그대로 → main 운영 동작 변화 없음.
+- 저장소 분기는 `lib/store.ts` 한 곳. 화면·API 검증·잔업 계산 규칙은 기존 코드 그대로.
+- Supabase 기존 표(10월 설계: employees, flexible_work_requests, overtime_requests, leave_requests, leave_balances, notices)를 사용.
+  추가분은 `supabase/migrations/20261218010000_attendance_app_portal_additions.sql` (employees.mobile_key, leave_requests.status, business_trips, business_trip_members, outside_work).
+- 방문자 예약은 아직 Airtable 방문자 베이스 사용 (VISITOR_* 환경변수 유지).
+- 세션 쿠키 이름을 저장소별로 분리(readi_session / readi_session_v2).
+- 필요 환경변수(미리보기 전용): DATA_BACKEND=supabase, SUPABASE_URL, SUPABASE_SECRET_KEY(Secret).
+- 확인: tsc, eslint, tests/regression.cjs 통과. tests/personal-links.cjs는 main에서도 실패하던 기존 상태.

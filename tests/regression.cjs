@@ -23,7 +23,7 @@ function load(file) {
       listRecords: async (table, options) => {
         calls.push(options);
         const records = fixtures[table] || [];
-        if (file === 'app/api/overtime/route.ts' && options.maxRecords === 1) {
+        if ((file === 'app/api/overtime/route.ts' || file === 'lib/store.ts') && options.maxRecords === 1) {
           const { FIELDS } = load('lib/constants.ts');
           return records.filter((record) => options.filterByFormula.includes(`{${FIELDS.overtime.date}}='${record.fields[FIELDS.overtime.date]}'`)).slice(0, 1);
         }

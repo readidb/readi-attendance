@@ -2,11 +2,11 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { FIELDS, TABLES } from "@/lib/constants";
-import { formulaString, getRecord, listRecords, selectName } from "@/lib/airtable";
+import { backend, findActiveEmployeeByKey as findByKey, getActiveEmployee } from "@/lib/store";
 import type { Employee } from "@/lib/types";
 
-const COOKIE_NAME = "readi_session";
+// 저장소마다 세션을 따로 둔다 (Airtable 레코드 ID와 사번이 섞이지 않도록).
+const COOKIE_NAME = backend === "supabase" ? "readi_session_v2" : "readi_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 180;
 
 interface SessionPayload {
@@ -45,9 +45,7 @@ function decodeSession(value: string): SessionPayload | null {
 }
 
 export async function findActiveEmployeeByKey(key: string): Promise<Employee | null> {
-  const formula = `AND({${FIELDS.master.mobileKey}}=${formulaString(key)},{${FIELDS.master.status}}='재직중')`;
-  const records = await listRecords(TABLES.master, { filterByFormula: formula, maxRecords: 1 });
-  return records[0] ? mapEmployee(records[0]) : null;
+  return findByKey(key);
 }
 
 export async function setEmployeeSession(employeeRecordId: string): Promise<void> {
@@ -74,21 +72,5 @@ export async function requireActiveEmployee(): Promise<Employee | null> {
   const token = cookieStore.get(COOKIE_NAME)?.value;
   const session = token ? decodeSession(token) : null;
   if (!session) return null;
-  const record = await getRecord(TABLES.master, session.employeeRecordId);
-  if (!record || selectName(record.fields[FIELDS.master.status]) !== "재직중") return null;
-  return mapEmployee(record);
-}
-
-function mapEmployee(record: { id: string; fields: Record<string, unknown> }): Employee {
-  const fields = record.fields;
-  return {
-    recordId: record.id,
-    employeeNo: Number(fields[FIELDS.master.employeeNo] ?? 0),
-    name: String(fields[FIELDS.master.name] ?? ""),
-    department: selectName(fields[FIELDS.master.department]),
-    position: selectName(fields[FIELDS.master.position]),
-    weeklyOvertime: Number(fields[FIELDS.master.weeklyOvertime] ?? 0),
-    remainingOvertimeLabel: String(fields[FIELDS.master.remainingOvertimeLabel] ?? "🟢 12h 남음"),
-    remainingLeave: Number(fields[FIELDS.master.remainingLeave] ?? 0),
-  };
+  return getActiveEmployee(session.employeeRecordId);
 }

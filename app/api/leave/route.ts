@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ApiError, apiError, unauthorized } from "@/lib/api";
-import { createRecord, formulaString, listRecords, selectName } from "@/lib/airtable";
 import { requireActiveEmployee } from "@/lib/auth";
-import { FIELDS, LEAVE_TYPES, TABLES } from "@/lib/constants";
+import { LEAVE_TYPES } from "@/lib/constants";
+import { createLeave, listLeaves } from "@/lib/store";
 import { countWeekdays, isIsoDate, rangesOverlap, todayInSeoul } from "@/lib/dates";
 
 export async function POST(request: NextRequest) {
@@ -34,12 +34,8 @@ export async function POST(request: NextRequest) {
       throw new ApiError(`잔여 연차가 부족합니다. 현재 잔여 연차는 ${employee.remainingLeave}일입니다.`, 409);
     }
 
-    const employeeFormula = `ARRAYJOIN({${FIELDS.leave.employee}})=${formulaString(String(employee.employeeNo))}`;
-    const existing = await listRecords(TABLES.leave, { filterByFormula: employeeFormula });
-    const overlap = existing.some((record) => {
-      const existingStart = String(record.fields[FIELDS.leave.startDate] ?? "");
-      const existingEnd = String(record.fields[FIELDS.leave.endDate] ?? existingStart);
-      const existingType = selectName(record.fields[FIELDS.leave.type]);
+    const existing = await listLeaves(employee.employeeNo);
+    const overlap = existing.some(({ type: existingType, start: existingStart, end: existingEnd }) => {
       if (!existingStart || !existingEnd) return false;
       if (!rangesOverlap(startDate, endDate, existingStart, existingEnd)) return false;
       const fullDayTypes = ["연차", "리프레시", "공가"];
@@ -48,14 +44,7 @@ export async function POST(request: NextRequest) {
     });
     if (overlap) throw new ApiError("선택한 날짜와 겹치는 연차 신청이 있습니다.", 409);
 
-    await createRecord(TABLES.leave, {
-      [FIELDS.leave.employee]: [employee.recordId],
-      [FIELDS.leave.type]: type,
-      [FIELDS.leave.startDate]: startDate,
-      [FIELDS.leave.endDate]: endDate,
-      [FIELDS.leave.reason]: reason,
-      [FIELDS.leave.createdAt]: todayInSeoul(),
-    });
+    await createLeave(employee, { type, startDate, endDate, days, reason, today: todayInSeoul() });
     return NextResponse.json({ ok: true, message: `${type} 신청이 등록되었습니다.` }, { status: 201 });
   } catch (error) {
     return apiError(error);

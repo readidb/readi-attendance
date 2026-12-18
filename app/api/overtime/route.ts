@@ -1,30 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ApiError, apiError, unauthorized } from "@/lib/api";
-import { createRecord, formulaString, listRecords, selectName } from "@/lib/airtable";
 import { requireActiveEmployee } from "@/lib/auth";
-import { FIELDS, FLEXIBLE_SCHEDULES, STANDARD_SCHEDULE, TABLES } from "@/lib/constants";
+import { FLEXIBLE_SCHEDULES, STANDARD_SCHEDULE } from "@/lib/constants";
+import { createOvertime, getFlexibleSchedule, listOvertimeHours } from "@/lib/store";
 import { calculateOvertimeHours, isIsoDate, isTime, weekBounds } from "@/lib/dates";
 
 async function getOvertimeContext(employeeNo: number, date: string) {
-  const employeeFilter = formulaString(String(employeeNo));
-  const flexibleFormula = `AND(ARRAYJOIN({${FIELDS.flexible.employee}})=${employeeFilter},{${FIELDS.flexible.date}}=${formulaString(date)})`;
-  const overtimeFormula = `ARRAYJOIN({${FIELDS.overtime.employee}})=${employeeFilter}`;
-  const [flexibleRecords, overtimeRecords] = await Promise.all([
-    listRecords(TABLES.flexible, { filterByFormula: flexibleFormula, fields: [FIELDS.flexible.schedule] }),
-    listRecords(TABLES.overtime, { filterByFormula: overtimeFormula, fields: [FIELDS.overtime.date, FIELDS.overtime.hours] }),
+  const [selectedSchedule, overtime] = await Promise.all([
+    getFlexibleSchedule(employeeNo, date),
+    listOvertimeHours(employeeNo),
   ]);
-  const latestFlexible = flexibleRecords.toSorted((a, b) => b.createdTime.localeCompare(a.createdTime))[0];
-  const selectedSchedule = selectName(latestFlexible?.fields[FIELDS.flexible.schedule]);
   const schedule = FLEXIBLE_SCHEDULES.some((item) => item === selectedSchedule)
-    ? selectedSchedule
+    ? (selectedSchedule as string)
     : STANDARD_SCHEDULE;
   const bounds = weekBounds(date);
   const weeklyOvertime = bounds
-    ? overtimeRecords.reduce((total, record) => {
-        const recordDate = String(record.fields[FIELDS.overtime.date] ?? "");
-        if (recordDate < bounds.start || recordDate > bounds.end) return total;
-        return total + Number(record.fields[FIELDS.overtime.hours] ?? 0);
-      }, 0)
+    ? overtime.reduce((total, item) => (item.date < bounds.start || item.date > bounds.end ? total : total + item.hours), 0)
     : 0;
   return { schedule, weeklyOvertime };
 }
@@ -75,21 +66,7 @@ export async function POST(request: NextRequest) {
     const requestedHours = calculateOvertimeHours(schedule, endTime, externalMeal, internalMeal, weekendHoliday);
     if (requestedHours <= 0) throw new ApiError("계산되는 잔업시간이 있어야 합니다.");
 
-    const duplicateFormula = `AND(ARRAYJOIN({${FIELDS.overtime.employee}})=${formulaString(String(employee.employeeNo))},{${FIELDS.overtime.date}}=${formulaString(date)})`;
-    const duplicate = await listRecords(TABLES.overtime, { filterByFormula: duplicateFormula, maxRecords: 1 });
-    if (duplicate.length) throw new ApiError("해당 날짜에 이미 등록된 잔업 신청이 있습니다.", 409);
-
-    await createRecord(TABLES.overtime, {
-      [FIELDS.overtime.employee]: [employee.recordId],
-      [FIELDS.overtime.schedule]: schedule,
-      [FIELDS.overtime.date]: date,
-      [FIELDS.overtime.endAt]: `${date}T${endTime}:00+09:00`,
-      [FIELDS.overtime.internalMeal]: internalMeal,
-      [FIELDS.overtime.externalMeal]: externalMeal,
-      [FIELDS.overtime.weekendHoliday]: weekendHoliday,
-      [FIELDS.overtime.reason]: reason,
-      [FIELDS.overtime.createdAt]: new Date().toISOString(),
-    });
+    await createOvertime(employee, { date, schedule, endTime, hours: requestedHours, internalMeal, externalMeal, weekendHoliday, reason });
     return NextResponse.json({ ok: true, message: `${requestedHours}시간 잔업 신청이 등록되었습니다.` }, { status: 201 });
   } catch (error) {
     return apiError(error);
