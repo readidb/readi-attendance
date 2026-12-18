@@ -64,3 +64,9 @@
 - 미리보기 세션 비밀값: SESSION_SECRET → SESSION_SECRET_test → (미리보기 한정) Supabase 키에서 파생.
 - service_role 권한은 10월 설계에서 회수되어 있어, 앱에 필요한 최소 권한만 20261218020000 마이그레이션으로 부여.
 - /api/health: 설정 여부(true/false)와 배포 커밋만 표시.
+
+## 포탈 관리자 /admin (2026-12-18, portal 브랜치)
+- 접근: 직원 세션 + employees.system_role = 'admin' (현재 박종성). 페이지·API마다 확인, 요청마다 렌더링(connection).
+- 화면: 홈(어긋난 건·확인 대기·CAPS 반영일), 근태 대조(주간, 엔진 lib/engine.js = 포탈 시안과 동일), 신청 관리(잔업·연차 확인/반려/되돌리기, 잔업 확정 시간), CAPS 입력(붙여넣기 → attendance_records 덮어쓰기).
+- DB: holidays 표(2026-08 ~ 2027-12), attendance_records (employee_id, work_date) 고유, 확인·반려용 열 단위 update 권한. 2026 상반기 휴일은 아직 없음.
+- 테스트: tests/admin-crosscheck.cjs (네트워크 없이 가짜 데이터로 누락·신청>지문·휴가인데 출근·확인 처리·CAPS 저장 검증).

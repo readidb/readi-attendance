@@ -1,0 +1,66 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Isolated admin cross-check harness (no network). */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+const tables = {
+  employees: [{ id: 3, employee_no: '37633', name: '박종성', position: '주임', status: '재직중', departments: { department_name: 'BSC' } },
+    { id: 9, employee_no: 'KIOSK001', name: '키오스크', position: null, status: '재직중', departments: null }],
+  holidays: [{ holiday_date: '2026-12-25', name: '성탄절' }],
+  overtime_requests: [{ id: 1, employee_id: 3, work_date: '2026-12-16', schedule_code: '10:00 ~ 19:00', planned_end_at: '2026-12-16T12:00:00Z', requested_hours: 1, confirmed_hours: null, meal_internal: false, meal_external: true, is_holiday_work: false, reason: 't', verification_status: null, submitted_at: '2026-12-18T02:05:25Z' }],
+  leave_requests: [{ id: 1, employee_id: 3, leave_type: '연차', start_date: '2026-12-17', end_date: '2026-12-17', used_days: 1, reason: 't', status: '신청', submitted_at: 'x' }],
+  flexible_work_requests: [], outside_work: [],
+  attendance_records: [
+    { employee_id: 3, work_date: '2026-12-15', clock_in_time: '07:55:00', clock_out_time: null, note: '평일' },
+    { employee_id: 3, work_date: '2026-12-16', clock_in_time: '09:58:00', clock_out_time: '19:30:00', note: '평일' },
+    { employee_id: 3, work_date: '2026-12-17', clock_in_time: '07:50:00', clock_out_time: '17:10:00', note: '평일' },
+  ],
+};
+const updates = [];
+const cache = new Map();
+function load(file) {
+  if (cache.has(file)) return cache.get(file);
+  const full = path.join(__dirname, '..', file);
+  if (file.endsWith('.js')) { const m = require(full); cache.set(file, m); return m; }
+  const out = ts.transpileModule(fs.readFileSync(full, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const mod = { exports: {} };
+  const req = (name) => {
+    if (name === 'server-only') return {};
+    if (name === 'next/server') return { connection: async () => {} };
+    if (name === '@/lib/auth') return { requireActiveEmployee: async () => ({ recordId: '3', employeeNo: 37633, name: '박종성' }) };
+    if (name === '@/lib/store') return { backend: 'supabase' };
+    if (name === '@/lib/supabase') return {
+      eq: (v) => `eq.${v}`,
+      select: async (table) => (table === 'employees' && false ? [] : (tables[table] || []).map((r) => (table === 'employees' ? { ...r, system_role: r.id === 3 ? 'admin' : 'user' } : r))),
+      update: async (table, filter, values) => { updates.push({ table, filter, values }); return 1; },
+      upsert: async (table, rows) => { updates.push({ table, rows }); return rows.length; },
+    };
+    if (name === '@/lib/engine.js') return load('lib/engine.js');
+    return name.startsWith('@/') ? load(name.slice(2) + '.ts') : require(name);
+  };
+  new Function('require', 'module', 'exports', out)(req, mod, mod.exports);
+  cache.set(file, mod.exports);
+  return mod.exports;
+}
+(async () => {
+  const admin = load('lib/admin.ts');
+  assert.ok(await admin.requireAdmin(), 'admin role passes');
+  const reqs = await admin.listRequests('2026-12-01', '2026-12-31');
+  const ot = reqs.find((r) => r.kind === 'overtime');
+  assert.equal(ot.detail, '10:00~19:00 → 21:00 · 1h · 외부식사', 'end time shown in KST');
+  assert.equal(ot.status, '신청');
+  const { rows, lastCaps } = await admin.crossCheck('2026-12-14', '2026-12-20');
+  assert.equal(lastCaps, '2026-12-17');
+  const byDate = Object.fromEntries(rows.map((r) => [r.day.date, r]));
+  assert.ok(byDate['2026-12-15'].issues.includes('지문 누락'), '12/15 missing clock-out flagged');
+  assert.ok(byDate['2026-12-17'].issues.includes('휴가인데 출근'), '12/17 leave + full clock flagged');
+  assert.ok(byDate['2026-12-16'].issues.includes('신청 > 지문'), '12/16 OT to 21:00 but left 19:30 is flagged');
+  tables.attendance_records[1].clock_out_time = '21:10:00';
+  const again = await admin.crossCheck('2026-12-14', '2026-12-20');
+  assert.ok(!again.rows.some((r) => r.day.date === '2026-12-16'), '12/16 OT within clock times is clean');
+  await admin.setRequestStatus('overtime', 1, '확인', 1);
+  assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
+  const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);
+  assert.equal(saved.saved, 1); assert.deepEqual(saved.unknown, [99999]);
+  console.log('admin cross-check ok:', rows.map((r) => `${r.day.date} ${r.issues.join('/')}`).join(' | '));
+})().catch((e) => { console.error(e); process.exit(1); });

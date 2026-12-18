@@ -58,3 +58,25 @@ export function eq(value: string | number): string {
   const text = String(value);
   return `eq.${/[,()"]/.test(text) ? `"${text.replace(/"/g, '\\"')}"` : text}`;
 }
+
+/** 같은 키(onConflict)가 있으면 덮어쓰기 */
+export async function upsert(table: string, rows: Record<string, unknown>[], onConflict: string): Promise<number> {
+  if (!rows.length) return 0;
+  await request(`${table}?on_conflict=${encodeURIComponent(onConflict)}`, {
+    method: "POST",
+    body: JSON.stringify(rows),
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+  });
+  return rows.length;
+}
+
+/** 조건에 맞는 행의 일부 열 수정. 수정된 행 수를 돌려준다. */
+export async function update(table: string, filter: Record<string, string>, values: Record<string, unknown>): Promise<number> {
+  const params = new URLSearchParams(filter);
+  const response = await request(`${table}?${params.toString()}`, {
+    method: "PATCH",
+    body: JSON.stringify(values),
+    headers: { Prefer: "return=representation" },
+  });
+  return ((await response.json()) as unknown[]).length;
+}
