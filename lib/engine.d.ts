@@ -1,5 +1,5 @@
 // lib/engine.js (포탈과 같은 판정 엔진, 브라우저·서버 공용) 타입 선언
-export interface EngineEmployee { id: number; name: string; dept: string; rank: string; status: string; attMode?: string; attFrom?: string; attTo?: string }
+export interface EngineEmployee { id: number; name: string; dept: string; rank: string; status: string; attMode?: string; attFrom?: string; attTo?: string; flatOverride?: boolean }
 export interface EngineCaps { emp: number; date: string; kind: string | null; in: string | null; out: string | null; name: string | null }
 export interface EngineRequest { id: string; emp: number; type: string; from: string; to: string; status: string; flex?: string; end?: string; meal?: string | null; in?: string; out?: string; reason?: string; src?: string }
 export interface EngineDay {

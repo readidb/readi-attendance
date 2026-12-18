@@ -13,14 +13,14 @@ export default async function ClosePage({ searchParams }: Props) {
   const [y, m] = today.split("-").map(Number);
   const lastMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
   const month = /^\d{4}-\d{2}$/.test(sp.month ?? "") ? sp.month! : lastMonth;
-  const { rows, signoffs, months } = await settlement(month);
+  const { rows, signoffs, months, wages } = await settlement(month);
   const pay = rows.filter((r) => !r.flat);
   const sum = (k: "ot" | "hol" | "tripDays") => pay.reduce((s, r) => s + r[k], 0);
   const isTarget = (r: (typeof rows)[number]) => !r.flat && (r.total > 0 || r.reqH > 0);
   const targets = rows.filter(isTarget);
   const signed = targets.filter((r) => signoffs.has(r.emp)).length;
   const warns = rows.reduce((s, r) => s + r.warn, 0);
-  const tsv = ["이름\t사번\t부서\t직급\t잔업\t특근\t합계\t출장일\t구분", ...rows.map((r) => [r.name, r.emp, r.dept, r.rank, r.ot, r.hol, r.total, r.tripDays, r.flat ? "포괄임금" : ""].join("\t"))].join("\n");
+  const tsv = ["이름\t사번\t부서\t직급\t잔업\t특근\t합계\t출장일\t통상임금(시급)\t구분", ...rows.map((r) => [r.name, r.emp, r.dept, r.rank, r.ot, r.hol, r.total, r.tripDays, wages.get(r.emp) ?? "", r.flat ? "포괄임금" : ""].join("\t"))].join("\n");
   const monthList = [...new Set([...months, lastMonth, today.slice(0, 7)])].sort();
   return (
     <>
@@ -43,7 +43,7 @@ export default async function ClosePage({ searchParams }: Props) {
       <div className="adm-panel">
         {rows.length ? (
           <table className="adm-table">
-            <thead><tr><th>직원</th><th>잔업</th><th>특근</th><th>합계</th><th>출장일</th><th>서명본</th><th></th></tr></thead>
+            <thead><tr><th>직원</th><th>잔업</th><th>특근</th><th>합계</th><th>출장일</th><th>통상임금(시급)</th><th>서명본</th><th></th></tr></thead>
             <tbody>
               {rows.map((r) => {
                 const sg = signoffs.get(r.emp);
@@ -51,7 +51,7 @@ export default async function ClosePage({ searchParams }: Props) {
                 return (
                   <tr key={r.emp}>
                     <td>{r.name}<div className="dim">{r.dept} · {r.rank}{r.flat ? " · 포괄" : ""}</div></td>
-                    <td className="mono">{r.ot}</td><td className="mono">{r.hol}</td><td className="mono"><b>{r.total}</b></td><td className="mono">{r.tripDays || ""}</td>
+                    <td className="mono">{r.ot}</td><td className="mono">{r.hol}</td><td className="mono"><b>{r.total}</b></td><td className="mono">{r.tripDays || ""}</td><td className="mono">{wages.get(r.emp)?.toLocaleString("ko-KR") ?? <span className="dim">미입력</span>}</td>
                     <td>{sg ? <><a href={`/api/admin/signoff?month=${month}&emp=${r.emp}`} target="_blank" rel="noopener">보기</a>{changed && <span className="tag warn" style={{ marginLeft: 6 }}>서명 후 변경 {sg.snapshot.total}→{r.total}h</span>}</> : isTarget(r) ? <span className="dim">미제출</span> : null}</td>
                     <td>{isTarget(r) && <div className="acts"><a className="btn ghost" href={`/api/admin/report?month=${month}&emp=${r.emp}`} target="_blank" rel="noopener">확인서</a><SignUpload month={month} emp={r.emp} again={!!sg} /></div>}</td>
                   </tr>

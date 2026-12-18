@@ -141,13 +141,15 @@ export async function engineFor(from: string, to: string) {
   const staff = await listStaff();
   const byId = new Map(staff.map((s) => [s.id, s]));
   const pad = Engine.addDays(from, -7);
-  const [caps, hol, reqs, trips] = await Promise.all([
+  const [caps, hol, reqs, trips, cards] = await Promise.all([
     select<{ employee_id: number; work_date: string; clock_in_time: string | null; clock_out_time: string | null; note: string | null }>(
       "attendance_records", { work_date: `gte.${from}`, and: `(work_date.lte.${to})`, select: "employee_id,work_date,clock_in_time,clock_out_time,note" }),
     select<{ holiday_date: string; name: string }>("holidays", { select: "holiday_date,name" }),
     listRequests(pad, to),
     listTrips(pad, to),
+    select<{ employee_id: number; flat_override: boolean | null; hourly_wage: number | null }>("employee_hr_cards", { select: "employee_id,flat_override,hourly_wage" }),
   ]);
+  const cardBy = new Map(cards.map((c) => [c.employee_id, c]));
   const capsRows: EngineCaps[] = caps.flatMap((c) => {
     const s = byId.get(c.employee_id);
     return s ? [{ emp: s.employeeNo, date: c.work_date, kind: c.note, in: c.clock_in_time?.slice(0, 5) ?? null, out: c.clock_out_time?.slice(0, 5) ?? null, name: s.name }] : [];
@@ -172,12 +174,13 @@ export async function engineFor(from: string, to: string) {
     }
   }
   const eng = Engine.build({
-    employees: staff.map((s) => ({ id: s.employeeNo, name: s.name, dept: s.department, rank: s.position, status: s.status, attMode: s.attMode, attFrom: s.attFrom ?? undefined, attTo: s.attTo ?? undefined })),
+    employees: staff.map((s) => ({ id: s.employeeNo, name: s.name, dept: s.department, rank: s.position, status: s.status, attMode: s.attMode, attFrom: s.attFrom ?? undefined, attTo: s.attTo ?? undefined, flatOverride: cardBy.get(s.id)?.flat_override ?? undefined })),
     holidays: hol.map((h) => ({ date: h.holiday_date, name: h.name })),
     caps: capsRows,
     requests,
   });
-  return { eng, staff, capsRows, requests };
+  const wages = new Map(staff.map((s) => [s.employeeNo, cardBy.get(s.id)?.hourly_wage ?? null]));
+  return { eng, staff, capsRows, requests, wages };
 }
 
 export async function crossCheck(from: string, to: string): Promise<{ rows: CheckRow[]; lastCaps: string | null }> {
@@ -325,8 +328,8 @@ export function docNo(month: string, r: EngineMonthRow): string {
 }
 export interface Signoff { employeeNo: number; month: string; docNo: string; file: TripFile; snapshot: { ot: number; hol: number; total: number }; uploadedAt: string }
 
-export async function settlement(month: string): Promise<{ rows: EngineMonthRow[]; signoffs: Map<number, Signoff>; months: string[] }> {
-  const [{ eng, staff }, signs, capsInfo] = await Promise.all([
+export async function settlement(month: string): Promise<{ rows: EngineMonthRow[]; signoffs: Map<number, Signoff>; months: string[]; wages: Map<number, number | null> }> {
+  const [{ eng, staff, wages }, signs, capsInfo] = await Promise.all([
     engineFor(`${month}-01`, monthEnd(month)),
     select<{ employee_id: number; month: string; doc_no: string; file: TripFile; snapshot: Signoff["snapshot"]; uploaded_at: string }>("overtime_signoffs", { month: eq(month), select: "employee_id,month,doc_no,file,snapshot,uploaded_at" }),
     capsSummary(),
@@ -337,7 +340,7 @@ export async function settlement(month: string): Promise<{ rows: EngineMonthRow[
     const no = byId.get(x.employee_id);
     if (no) signoffs.set(no, { employeeNo: no, month: x.month, docNo: x.doc_no, file: x.file, snapshot: x.snapshot, uploadedAt: x.uploaded_at });
   }
-  return { rows: eng.monthly(month), signoffs, months: capsInfo.months.map((m) => m.month).sort() };
+  return { rows: eng.monthly(month), signoffs, months: capsInfo.months.map((m) => m.month).sort(), wages };
 }
 
 export async function saveSignoff(admin: Admin, month: string, employeeNo: number, file: File): Promise<void> {

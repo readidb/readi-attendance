@@ -36,7 +36,7 @@ export default async function TripsPage({ searchParams }: Props) {
       </div>
       {tab === "trip" ? (
         <>
-          <p className="adm-note">출장 코드는 등록할 때 자동으로 붙습니다(BT-연월-번호). 그 코드로 근태(지문 없이 정상)와 계획서가 연결되고, 다녀온 뒤 복명서를 붙입니다. 끝난 출장에 복명서가 없으면 &lsquo;복명서 대기&rsquo;로 남습니다.</p>
+          <p className="adm-note">출장 코드는 등록할 때 자동으로 붙습니다(BT-연월-번호). 그 코드로 근태(지문 없이 정상)와 계획서가 연결되고, 복명서는 다녀온 뒤 직원이 직접 첨부합니다(개발 예정). 끝난 출장에 복명서가 없으면 &lsquo;복명서 대기&rsquo;로 남습니다.</p>
           {formValue && <TripForm key={formValue.code || "new"} staff={staff} initial={formValue} isNew={!editing} />}
           <div className="chips">
             <Link className="chip" aria-current={!st ? "true" : undefined} href="/admin/trips">전체<b>{trips.length}</b></Link>

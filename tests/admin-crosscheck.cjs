@@ -11,7 +11,7 @@ const tables = {
   holidays: [{ holiday_date: '2026-12-25', name: '성탄절' }],
   overtime_requests: [{ id: 1, employee_id: 3, work_date: '2026-12-16', schedule_code: '10:00 ~ 19:00', planned_end_at: '2026-12-16T12:00:00Z', requested_hours: 1, confirmed_hours: null, meal_internal: false, meal_external: true, is_holiday_work: false, reason: 't', verification_status: null, submitted_at: '2026-12-18T02:05:25Z' }],
   leave_requests: [{ id: 1, employee_id: 3, leave_type: '연차', start_date: '2026-12-17', end_date: '2026-12-17', used_days: 1, reason: 't', status: '신청', submitted_at: 'x' }],
-  flexible_work_requests: [], outside_work: [], overtime_signoffs: [],
+  flexible_work_requests: [], outside_work: [], overtime_signoffs: [], employee_hr_cards: [{ employee_id: 3, phone: '010-0000-0000', hourly_wage: 12000, flat_override: null }], leave_balances: [{ employee_id: 3, granted_days: 14.5, adjustment_days: 0 }], employee_hr_history: [], departments: [{ department_code: 'BSC' }],
   business_trips: [{ code: 'BT-2612-01', trip_type: '국내출장', start_date: '2026-12-15', end_date: '2026-12-16', depart_time: '07:35:00', return_time: null, purpose: '장비 소싱', place: '화성', memo: '', status: '정상', plan_file: null, report_file: null, created_at: 'x', business_trip_members: [{ employee_id: 5 }] }],
   attendance_records: [
     { employee_id: 3, work_date: '2026-12-15', clock_in_time: '07:55:00', clock_out_time: null, note: '평일' },
@@ -39,6 +39,8 @@ function load(file) {
       eq: (v) => `eq.${v}`,
       select: async (table) => (table === 'employees' && false ? [] : (tables[table] || []).map((r) => (table === 'employees' ? { ...r, system_role: r.id === 3 ? 'admin' : 'user', account_enabled: true } : r))),
       update: async (table, filter, values) => { updates.push({ table, filter, values }); return 1; },
+      insert: async (table, row) => { updates.push({ table, row }); return row; },
+      signedFileUrl: async () => 'https://x', uploadFile: async () => {}, removeRows: async () => {},
       upsert: async (table, rows) => { updates.push({ table, rows }); return rows.length; },
     };
     if (name === '@/lib/engine.js') return load('lib/engine.js');
@@ -78,6 +80,17 @@ function load(file) {
   assert.match(admin.docNo('2026-12', me), /^OT-202612-37633-/);
   const html = load('lib/report.ts').reportHTML([me], '2026-12');
   assert.ok(html.includes('2026년 12월 잔업·특근 확인서') && html.includes('박종성'), 'report renders');
+  assert.equal(st.wages.get(37633), 12000, 'wage flows to settlement');
+  const people = load('lib/people.ts');
+  const list = await people.listPeople(2026);
+  const jong = list.find((p) => p.employeeNo === 37633);
+  assert.equal(jong.phone, '010-0000-0000');
+  assert.equal(jong.leaveUsed, 1, 'leave used counted from app');
+  const n = await people.savePerson({ recordId: '3' }, 37633, { name: '박종성', department: 'BSC', position: '주임', phone: '010-1111-2222', hourlyWage: '13000' }, { granted: 14.5, adjust: 0 }, 2026);
+  assert.ok(n >= 2, 'changes saved');
+  const hist = updates.find((u) => u.table === 'employee_hr_cards');
+  assert.equal(hist.rows[0].phone, '010-1111-2222');
+  await assert.rejects(people.savePerson({ recordId: '3' }, 37633, { name: '박종성', birthDate: '1990/01/01' }, { granted: 14.5, adjust: 0 }, 2026), /날짜/);
   await admin.setRequestStatus('overtime', 1, '확인', 1);
   assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
   const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);

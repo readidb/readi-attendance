@@ -17,7 +17,6 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
   const router = useRouter();
   const [v, setV] = useState(initial);
   const [plan, setPlan] = useState<File | null>(null);
-  const [report, setReport] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
   const set = (k: keyof TripFormValue) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setV({ ...v, [k]: e.target.value });
@@ -35,7 +34,6 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
         for (const k of ["code", "tripType", "startDate", "endDate", "departTime", "returnTime", "purpose", "place", "memo"] as const) form.set(k, v[k]);
         form.set("members", v.members.join(","));
         if (plan) form.set("plan", plan);
-        if (report) form.set("report", report);
       }
       const res = await fetch("/api/admin/trips", { method: "POST", body: form });
       const data = (await res.json()) as { ok: boolean; message?: string; code?: string };
@@ -44,7 +42,6 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
       router.refresh();
       setMsg({ text: extra ? "처리했습니다." : `${data.code}로 저장했습니다.` });
       setPlan(null);
-      setReport(null);
     } catch (e) {
       setMsg({ text: e instanceof Error ? e.message : "저장하지 못했습니다.", err: true });
     } finally {
@@ -72,10 +69,7 @@ export default function TripForm({ staff, initial, isNew }: { staff: StaffOption
         <label style={field}>장소<input style={input} value={v.place} onChange={set("place")} /></label>
         <label style={field}>출장 계획서 {v.hasPlan && <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=plan`} target="_blank" rel="noopener">· 현재 파일 보기</a>}
           <input style={input} type="file" onChange={(e) => setPlan(e.target.files?.[0] ?? null)} /></label>
-        {!isNew && (
-          <label style={field}>복명서 <span className="dim" style={{ fontWeight: 400 }}>(다녀온 뒤 첨부)</span> {v.hasReport && <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=report`} target="_blank" rel="noopener">· 현재 파일 보기</a>}
-            <input style={input} type="file" onChange={(e) => setReport(e.target.files?.[0] ?? null)} /></label>
-        )}
+        {!isNew && <div style={field}>복명서<div style={{ ...input, background: "var(--background)", color: "var(--muted)" }}>{v.hasReport ? <a href={`/api/admin/trip-file?code=${encodeURIComponent(v.code)}&kind=report`} target="_blank" rel="noopener">제출됨 · 보기</a> : "다녀온 뒤 직원이 직접 첨부 (개발 예정)"}</div></div>}
         <label style={{ ...field, gridColumn: "1 / -1" }}>메모<textarea style={{ ...input, minHeight: 60 }} value={v.memo} onChange={set("memo")} /></label>
       </div>
       <div className="acts" style={{ marginTop: 14 }}>
