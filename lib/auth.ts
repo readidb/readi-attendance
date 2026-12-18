@@ -16,7 +16,11 @@ interface SessionPayload {
 
 function secret(): string {
   // 미리보기는 운영과 다른 값을 쓴다 (Vercel에서 같은 이름을 환경별로 나누기 어려워 별도 이름 허용).
-  const value = process.env.SESSION_SECRET || process.env.SESSION_SECRET_test || process.env.SESSION_SECRET_TEST;
+  let value = process.env.SESSION_SECRET || process.env.SESSION_SECRET_test || process.env.SESSION_SECRET_TEST;
+  // 미리보기 전용: 세션 비밀값이 없으면 Supabase 비밀 키에서 파생 (운영은 반드시 SESSION_SECRET 사용)
+  if (!value && process.env.VERCEL_ENV !== "production" && process.env.SUPABASE_SECRET_KEY) {
+    value = createHmac("sha256", process.env.SUPABASE_SECRET_KEY).update("readi-session-v2").digest("base64url");
+  }
   if (!value || value.length < 32) throw new Error("SESSION_SECRET은 32자 이상이어야 합니다.");
   return value;
 }

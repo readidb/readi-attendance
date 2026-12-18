@@ -9,7 +9,11 @@ import { eq, insert, select, SupabaseConflict } from "@/lib/supabase";
 import { weekBounds } from "@/lib/dates";
 import type { Employee, Notice, RequestItem } from "@/lib/types";
 
-export const backend: "supabase" | "airtable" = process.env.DATA_BACKEND === "supabase" ? "supabase" : "airtable";
+// DATA_BACKEND로 정하고, 값이 없으면 Supabase 접속정보가 있을 때만 Supabase (운영 환경에는 Supabase 정보를 두지 않음)
+const explicit = process.env.DATA_BACKEND;
+export const backend: "supabase" | "airtable" = explicit
+  ? (explicit === "supabase" ? "supabase" : "airtable")
+  : (process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY ? "supabase" : "airtable");
 const sb = backend === "supabase";
 
 const text = (value: unknown): string => (value == null ? "" : String(value));
