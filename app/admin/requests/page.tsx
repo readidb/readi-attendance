@@ -30,7 +30,7 @@ export default async function RequestsPage({ searchParams }: Props) {
         <span className="chip" aria-current="true">{month}</span>
         <Link className="chip" href={q({ month: shift(1) })}>다음 달 ›</Link>
       </div>
-      <p className="adm-note">직원이 근태 앱으로 낸 신청입니다. 잔업은 확정 시간을 고쳐서 확인할 수 있습니다. 유연근무·외근은 기록만 하고 확인 절차가 없습니다.</p>
+      <p className="adm-note">직원이 근태 앱으로 낸 신청입니다. 잔업 인정 시간은 신청과 CAPS 기록 중 작은 값으로 자동 계산되며, 반려한 신청은 정산에서 빠집니다. 유연근무·외근은 기록만 하고 확인 절차가 없습니다.</p>
       <div className="chips">
         {STATES.map(([k, label]) => <Link key={k} className="chip" aria-current={st === k ? "true" : undefined} href={q({ st: k })}>{label}<b>{count(k)}</b></Link>)}
         <span style={{ flex: 1 }} />

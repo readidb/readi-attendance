@@ -6,9 +6,9 @@ import { ApiError } from "@/lib/api";
 import { cache } from "react";
 import { sessionRecordId } from "@/lib/auth";
 import * as Engine from "@/lib/engine.js";
-import type { EngineCaps, EngineDay, EngineRequest } from "@/lib/engine";
+import type { EngineCaps, EngineDay, EngineMonthRow, EngineRequest } from "@/lib/engine";
 import { backend } from "@/lib/store";
-import { eq, insert, removeRows, select, update, uploadFile, upsert } from "@/lib/supabase";
+import { eq, insert, removeRows, select, signedFileUrl, update, uploadFile, upsert } from "@/lib/supabase";
 
 export interface Admin { recordId: string; employeeNo: number; name: string; role: "admin" }
 
@@ -136,7 +136,8 @@ export const ISSUES = [
   ["miss", "지문 누락"], ["noreq", "신청 없음"], ["over", "신청 > 지문"], ["conflict", "휴가인데 출근"], ["nocaps", "CAPS에 없음"],
 ] as const;
 
-export async function crossCheck(from: string, to: string): Promise<{ rows: CheckRow[]; lastCaps: string | null }> {
+/** 기간의 CAPS·신청·출장·휴일로 판정 엔진을 만든다 (근태 대조·월 정산 공용) */
+export async function engineFor(from: string, to: string) {
   const staff = await listStaff();
   const byId = new Map(staff.map((s) => [s.id, s]));
   const pad = Engine.addDays(from, -7);
@@ -176,6 +177,11 @@ export async function crossCheck(from: string, to: string): Promise<{ rows: Chec
     caps: capsRows,
     requests,
   });
+  return { eng, staff, capsRows, requests };
+}
+
+export async function crossCheck(from: string, to: string): Promise<{ rows: CheckRow[]; lastCaps: string | null }> {
+  const { eng, staff, capsRows, requests } = await engineFor(from, to);
   const lastCaps = capsRows.map((c) => c.date).sort().at(-1) ?? null;
   const capsKeys = new Set(capsRows.map((c) => `${c.emp}|${c.date}`));
   const rows: CheckRow[] = [];
@@ -303,4 +309,56 @@ export async function addOutside(admin: Admin, input: { memberNos: number[]; dat
   }
   if (!n) throw new ApiError("인원을 한 명 이상 넣어 주세요.");
   return n;
+}
+
+/* ---------- 월 정산·서명 ---------- */
+export function monthEnd(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+}
+/** 확인서 문서번호: 내용이 바뀌면 번호도 바뀐다 (서명본과 현재 숫자 비교용) */
+export function docNo(month: string, r: EngineMonthRow): string {
+  let h = 0;
+  const s = `${month}|${r.emp}|${r.ot}|${r.hol}|${r.lines.map((d) => d.date + d.finH).join(",")}`;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return `OT-${month.replace("-", "")}-${r.emp}-${h.toString(36).toUpperCase().slice(0, 5)}`;
+}
+export interface Signoff { employeeNo: number; month: string; docNo: string; file: TripFile; snapshot: { ot: number; hol: number; total: number }; uploadedAt: string }
+
+export async function settlement(month: string): Promise<{ rows: EngineMonthRow[]; signoffs: Map<number, Signoff>; months: string[] }> {
+  const [{ eng, staff }, signs, capsInfo] = await Promise.all([
+    engineFor(`${month}-01`, monthEnd(month)),
+    select<{ employee_id: number; month: string; doc_no: string; file: TripFile; snapshot: Signoff["snapshot"]; uploaded_at: string }>("overtime_signoffs", { month: eq(month), select: "employee_id,month,doc_no,file,snapshot,uploaded_at" }),
+    capsSummary(),
+  ]);
+  const byId = new Map(staff.map((s) => [s.id, s.employeeNo]));
+  const signoffs = new Map<number, Signoff>();
+  for (const x of signs) {
+    const no = byId.get(x.employee_id);
+    if (no) signoffs.set(no, { employeeNo: no, month: x.month, docNo: x.doc_no, file: x.file, snapshot: x.snapshot, uploadedAt: x.uploaded_at });
+  }
+  return { rows: eng.monthly(month), signoffs, months: capsInfo.months.map((m) => m.month).sort() };
+}
+
+export async function saveSignoff(admin: Admin, month: string, employeeNo: number, file: File): Promise<void> {
+  if (file.size > 20 * 1024 * 1024) throw new ApiError("파일은 20MB까지 올릴 수 있습니다.");
+  const { rows } = await settlement(month);
+  const r = rows.find((x) => x.emp === employeeNo);
+  if (!r) throw new ApiError("이 달의 정산 대상이 아닙니다.", 404);
+  const staff = (await listStaff()).find((s) => s.employeeNo === employeeNo);
+  if (!staff) throw new ApiError("직원을 찾지 못했습니다.", 404);
+  const ext = (file.name.match(/\.[A-Za-z0-9]{1,6}$/)?.[0] ?? "").toLowerCase();
+  const path = `signoffs/${month}/${employeeNo}-${Date.now()}${ext}`;
+  await uploadFile(path, await file.arrayBuffer(), file.type);
+  await upsert("overtime_signoffs", [{
+    employee_id: staff.id, month, doc_no: docNo(month, r), file: { path, name: file.name, size: file.size, at: new Date().toISOString() },
+    snapshot: { ot: r.ot, hol: r.hol, total: r.total }, uploaded_by: Number(admin.recordId), uploaded_at: new Date().toISOString(),
+  }], "employee_id,month");
+}
+
+export async function signoffUrl(month: string, employeeNo: number): Promise<string | null> {
+  const staff = (await listStaff()).find((s) => s.employeeNo === employeeNo);
+  if (!staff) return null;
+  const rows = await select<{ file: TripFile }>("overtime_signoffs", { employee_id: eq(staff.id), month: eq(month), select: "file", limit: "1" });
+  return rows[0] ? signedFileUrl(rows[0].file.path) : null;
 }

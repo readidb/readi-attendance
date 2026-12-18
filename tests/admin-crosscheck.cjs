@@ -11,7 +11,7 @@ const tables = {
   holidays: [{ holiday_date: '2026-12-25', name: '성탄절' }],
   overtime_requests: [{ id: 1, employee_id: 3, work_date: '2026-12-16', schedule_code: '10:00 ~ 19:00', planned_end_at: '2026-12-16T12:00:00Z', requested_hours: 1, confirmed_hours: null, meal_internal: false, meal_external: true, is_holiday_work: false, reason: 't', verification_status: null, submitted_at: '2026-12-18T02:05:25Z' }],
   leave_requests: [{ id: 1, employee_id: 3, leave_type: '연차', start_date: '2026-12-17', end_date: '2026-12-17', used_days: 1, reason: 't', status: '신청', submitted_at: 'x' }],
-  flexible_work_requests: [], outside_work: [],
+  flexible_work_requests: [], outside_work: [], overtime_signoffs: [],
   business_trips: [{ code: 'BT-2612-01', trip_type: '국내출장', start_date: '2026-12-15', end_date: '2026-12-16', depart_time: '07:35:00', return_time: null, purpose: '장비 소싱', place: '화성', memo: '', status: '정상', plan_file: null, report_file: null, created_at: 'x', business_trip_members: [{ employee_id: 5 }] }],
   attendance_records: [
     { employee_id: 3, work_date: '2026-12-15', clock_in_time: '07:55:00', clock_out_time: null, note: '평일' },
@@ -71,6 +71,13 @@ function load(file) {
   assert.equal(trips[0].members[0].name, '서준영');
   assert.equal(await admin.nextTripCode('2026-12-20'), 'BT-2612-02');
   await assert.rejects(admin.saveTrip({ recordId: '3' }, { tripType: '국내출장', startDate: '2026-12-20', endDate: '2026-12-20', departTime: null, returnTime: null, purpose: '', place: '', memo: '', memberNos: [37643] }, { report: { size: 10 } }), /복명서는/, 'report not allowed at registration');
+  const st = await admin.settlement('2026-12');
+  const me = st.rows.find((r) => r.emp === 37633);
+  assert.ok(me && me.reqH === 1, 'settlement includes app overtime');
+  assert.equal(admin.monthEnd('2026-02'), '2026-02-28');
+  assert.match(admin.docNo('2026-12', me), /^OT-202612-37633-/);
+  const html = load('lib/report.ts').reportHTML([me], '2026-12');
+  assert.ok(html.includes('2026년 12월 잔업·특근 확인서') && html.includes('박종성'), 'report renders');
   await admin.setRequestStatus('overtime', 1, '확인', 1);
   assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
   const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);
