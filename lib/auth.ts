@@ -15,7 +15,8 @@ interface SessionPayload {
 }
 
 function secret(): string {
-  const value = process.env.SESSION_SECRET;
+  // 미리보기는 운영과 다른 값을 쓴다 (Vercel에서 같은 이름을 환경별로 나누기 어려워 별도 이름 허용).
+  const value = process.env.SESSION_SECRET || process.env.SESSION_SECRET_test || process.env.SESSION_SECRET_TEST;
   if (!value || value.length < 32) throw new Error("SESSION_SECRET은 32자 이상이어야 합니다.");
   return value;
 }
