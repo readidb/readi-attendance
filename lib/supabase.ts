@@ -80,3 +80,40 @@ export async function update(table: string, filter: Record<string, string>, valu
   });
   return ((await response.json()) as unknown[]).length;
 }
+
+/* ---------- 파일 (Storage, 비공개 버킷 portal-files) ---------- */
+const BUCKET = "portal-files";
+
+export async function uploadFile(path: string, data: ArrayBuffer, contentType: string): Promise<void> {
+  const { url } = config();
+  const response = await fetch(`${url}/storage/v1/object/${BUCKET}/${path.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "POST",
+    headers: { ...headers({ "Content-Type": contentType || "application/octet-stream" }), "x-upsert": "true" },
+    body: data,
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    console.error("Supabase upload failed", response.status, (await response.text()).slice(0, 300));
+    throw new Error("파일을 올리지 못했습니다.");
+  }
+}
+
+/** 5분짜리 내려받기 주소 */
+export async function signedFileUrl(path: string): Promise<string> {
+  const { url } = config();
+  const response = await fetch(`${url}/storage/v1/object/sign/${BUCKET}/${path.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ expiresIn: 300 }),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("파일을 찾지 못했습니다.");
+  const data = (await response.json()) as { signedURL?: string };
+  if (!data.signedURL) throw new Error("파일을 찾지 못했습니다.");
+  return `${url}/storage/v1${data.signedURL}`;
+}
+
+export async function removeRows(table: string, filter: Record<string, string>): Promise<void> {
+  const params = new URLSearchParams(filter);
+  await request(`${table}?${params.toString()}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+}

@@ -7,7 +7,7 @@ import { requireActiveEmployee } from "@/lib/auth";
 import * as Engine from "@/lib/engine.js";
 import type { EngineCaps, EngineDay, EngineRequest } from "@/lib/engine";
 import { backend } from "@/lib/store";
-import { eq, select, update, upsert } from "@/lib/supabase";
+import { eq, insert, removeRows, select, update, uploadFile, upsert } from "@/lib/supabase";
 import type { Employee } from "@/lib/types";
 
 export type Admin = Employee & { role: "admin" };
@@ -22,13 +22,13 @@ export async function requireAdmin(): Promise<Admin | null> {
 }
 
 /* ---------- 직원 ---------- */
-export interface StaffRow { id: number; employeeNo: number; name: string; department: string; position: string; status: string }
+export interface StaffRow { id: number; employeeNo: number; name: string; department: string; position: string; status: string; attMode: string; attFrom: string | null; attTo: string | null }
 export async function listStaff(): Promise<StaffRow[]> {
-  const rows = await select<{ id: number; employee_no: string; name: string; position: string | null; status: string | null; departments: { department_name: string } | null }>(
-    "employees", { select: "id,employee_no,name,position,status,departments(department_name)", order: "employee_no" });
+  const rows = await select<{ id: number; employee_no: string; name: string; position: string | null; status: string | null; att_mode: string; att_from: string | null; att_to: string | null; departments: { department_name: string } | null }>(
+    "employees", { select: "id,employee_no,name,position,status,att_mode,att_from,att_to,departments(department_name)", order: "employee_no" });
   return rows
     .filter((r) => /^\d+$/.test(r.employee_no))
-    .map((r) => ({ id: r.id, employeeNo: Number(r.employee_no), name: r.name, department: r.departments?.department_name ?? "", position: r.position ?? "", status: r.status ?? "재직중" }));
+    .map((r) => ({ id: r.id, employeeNo: Number(r.employee_no), name: r.name, department: r.departments?.department_name ?? "", position: r.position ?? "", status: r.status ?? "재직중", attMode: r.att_mode, attFrom: r.att_from, attTo: r.att_to }));
 }
 
 /* ---------- 신청 ---------- */
@@ -136,11 +136,12 @@ export async function crossCheck(from: string, to: string): Promise<{ rows: Chec
   const staff = await listStaff();
   const byId = new Map(staff.map((s) => [s.id, s]));
   const pad = Engine.addDays(from, -7);
-  const [caps, hol, reqs] = await Promise.all([
+  const [caps, hol, reqs, trips] = await Promise.all([
     select<{ employee_id: number; work_date: string; clock_in_time: string | null; clock_out_time: string | null; note: string | null }>(
       "attendance_records", { work_date: `gte.${from}`, and: `(work_date.lte.${to})`, select: "employee_id,work_date,clock_in_time,clock_out_time,note" }),
     select<{ holiday_date: string; name: string }>("holidays", { select: "holiday_date,name" }),
     listRequests(pad, to),
+    listTrips(pad, to),
   ]);
   const capsRows: EngineCaps[] = caps.flatMap((c) => {
     const s = byId.get(c.employee_id);
@@ -160,8 +161,13 @@ export async function crossCheck(from: string, to: string): Promise<{ rows: Chec
     }
     return [{ id: r.key, emp: r.employeeNo, type: r.type, from: r.from, to: r.to, status, reason: r.reason, src: "앱" }];
   });
+  for (const t of trips) {
+    for (const m of t.members) {
+      requests.push({ id: `trip-${t.code}-${m.employeeNo}`, emp: m.employeeNo, type: t.tripType, from: t.startDate, to: t.endDate, status: t.status === "취소" ? "취소" : "확인", in: t.departTime ?? undefined, reason: `${t.code} ${t.purpose}`, src: "출장" });
+    }
+  }
   const eng = Engine.build({
-    employees: staff.map((s) => ({ id: s.employeeNo, name: s.name, dept: s.department, rank: s.position, status: s.status })),
+    employees: staff.map((s) => ({ id: s.employeeNo, name: s.name, dept: s.department, rank: s.position, status: s.status, attMode: s.attMode, attFrom: s.attFrom ?? undefined, attTo: s.attTo ?? undefined })),
     holidays: hol.map((h) => ({ date: h.holiday_date, name: h.name })),
     caps: capsRows,
     requests,
@@ -193,4 +199,102 @@ export async function crossCheck(from: string, to: string): Promise<{ rows: Chec
   }
   rows.sort((a, b) => a.day.date.localeCompare(b.day.date) || a.name.localeCompare(b.name, "ko"));
   return { rows, lastCaps };
+}
+
+/* ---------- 출장 ---------- */
+export interface TripFile { path: string; name: string; size: number; at: string }
+export interface Trip {
+  code: string; tripType: string; startDate: string; endDate: string; departTime: string | null; returnTime: string | null;
+  purpose: string; place: string; memo: string; status: string; planFile: TripFile | null; reportFile: TripFile | null;
+  members: Array<{ id: number; employeeNo: number; name: string; department: string }>; createdAt: string;
+}
+export const TRIP_STAGES = ["예정", "진행 중", "복명서 대기", "완료", "취소"] as const;
+export function tripStage(t: Trip, today: string): (typeof TRIP_STAGES)[number] {
+  if (t.status === "취소") return "취소";
+  if (t.reportFile) return "완료";
+  if (today > t.endDate) return "복명서 대기";
+  if (today >= t.startDate) return "진행 중";
+  return "예정";
+}
+
+export async function listTrips(from?: string, to?: string): Promise<Trip[]> {
+  const filter: Record<string, string> = { select: "code,trip_type,start_date,end_date,depart_time,return_time,purpose,place,memo,status,plan_file,report_file,created_at,business_trip_members(employee_id)", order: "start_date.desc" };
+  if (from && to) { filter.start_date = `lte.${to}`; filter.end_date = `gte.${from}`; }
+  const [rows, staff] = await Promise.all([
+    select<{ code: string; trip_type: string; start_date: string; end_date: string; depart_time: string | null; return_time: string | null; purpose: string; place: string; memo: string; status: string; plan_file: TripFile | null; report_file: TripFile | null; created_at: string; business_trip_members: Array<{ employee_id: number }> }>("business_trips", filter),
+    listStaff(),
+  ]);
+  const byId = new Map(staff.map((s) => [s.id, s]));
+  return rows.map((r) => ({
+    code: r.code, tripType: r.trip_type, startDate: r.start_date, endDate: r.end_date,
+    departTime: r.depart_time?.slice(0, 5) ?? null, returnTime: r.return_time?.slice(0, 5) ?? null,
+    purpose: r.purpose, place: r.place, memo: r.memo, status: r.status, planFile: r.plan_file, reportFile: r.report_file, createdAt: r.created_at,
+    members: r.business_trip_members.map((m) => { const s = byId.get(m.employee_id); return { id: m.employee_id, employeeNo: s?.employeeNo ?? 0, name: s?.name ?? `#${m.employee_id}`, department: s?.department ?? "" }; }),
+  }));
+}
+
+export async function nextTripCode(startDate: string): Promise<string> {
+  const pre = `BT-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-`;
+  const rows = await select<{ code: string }>("business_trips", { code: `like.${pre}*`, select: "code" });
+  const n = rows.reduce((max, r) => Math.max(max, Number(r.code.slice(pre.length)) || 0), 0);
+  return pre + String(n + 1).padStart(2, "0");
+}
+
+export interface TripInput {
+  code?: string; tripType: string; startDate: string; endDate: string; departTime: string | null; returnTime: string | null;
+  purpose: string; place: string; memo: string; memberNos: number[];
+}
+async function storeFile(code: string, kind: "plan" | "report", file: File): Promise<TripFile> {
+  if (file.size > 20 * 1024 * 1024) throw new ApiError("파일은 20MB까지 올릴 수 있습니다.");
+  const ext = (file.name.match(/\.[A-Za-z0-9]{1,6}$/)?.[0] ?? "").toLowerCase();
+  const path = `trips/${code}/${kind}-${Date.now()}${ext}`;
+  await uploadFile(path, await file.arrayBuffer(), file.type);
+  return { path, name: file.name, size: file.size, at: new Date().toISOString() };
+}
+
+export async function saveTrip(admin: Admin, input: TripInput, files: { plan?: File | null; report?: File | null }): Promise<string> {
+  const staff = await listStaff();
+  const ids = input.memberNos.map((no) => staff.find((s) => s.employeeNo === no)?.id).filter((x): x is number => !!x);
+  if (!ids.length) throw new ApiError("인원을 한 명 이상 넣어 주세요.");
+  const existing = input.code ? (await listTrips()).find((t) => t.code === input.code) : undefined;
+  const code = existing?.code ?? (input.code || (await nextTripCode(input.startDate)));
+  if (!/^[A-Za-z0-9-]+$/.test(code)) throw new ApiError("출장 코드는 영문·숫자·하이픈만 쓸 수 있습니다.");
+  const row: Record<string, unknown> = {
+    trip_type: input.tripType, start_date: input.startDate, end_date: input.endDate, depart_time: input.departTime, return_time: input.returnTime,
+    purpose: input.purpose, place: input.place, memo: input.memo, updated_at: new Date().toISOString(),
+  };
+  if (files.plan) row.plan_file = await storeFile(code, "plan", files.plan);
+  if (files.report) row.report_file = await storeFile(code, "report", files.report);
+  if (existing) {
+    await update("business_trips", { code: eq(code) }, row);
+    await removeRows("business_trip_members", { trip_code: eq(code) });
+  } else {
+    await insert("business_trips", { ...row, code, created_by: Number(admin.recordId) });
+  }
+  await upsert("business_trip_members", ids.map((id) => ({ trip_code: code, employee_id: id })), "trip_code,employee_id");
+  return code;
+}
+
+export async function setTripCancelled(code: string, cancelled: boolean): Promise<void> {
+  const n = await update("business_trips", { code: eq(code) }, { status: cancelled ? "취소" : "정상", updated_at: new Date().toISOString() });
+  if (!n) throw new ApiError("출장을 찾지 못했습니다.", 404);
+}
+
+export async function tripFilePath(code: string, kind: "plan" | "report"): Promise<string | null> {
+  const t = (await listTrips()).find((x) => x.code === code);
+  return (kind === "plan" ? t?.planFile?.path : t?.reportFile?.path) ?? null;
+}
+
+/* ---------- 외근 ---------- */
+export async function addOutside(admin: Admin, input: { memberNos: number[]; date: string; departTime: string | null; returnTime: string | null; purpose: string; place: string }): Promise<number> {
+  const staff = await listStaff();
+  let n = 0;
+  for (const no of input.memberNos) {
+    const s = staff.find((x) => x.employeeNo === no);
+    if (!s) continue;
+    await insert("outside_work", { employee_id: s.id, work_date: input.date, depart_time: input.departTime, return_time: input.returnTime, purpose: input.purpose, place: input.place, created_by: Number(admin.recordId) });
+    n++;
+  }
+  if (!n) throw new ApiError("인원을 한 명 이상 넣어 주세요.");
+  return n;
 }

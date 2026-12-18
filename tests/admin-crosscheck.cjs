@@ -5,13 +5,18 @@ const path = require('node:path');
 const ts = require('typescript');
 const tables = {
   employees: [{ id: 3, employee_no: '37633', name: '박종성', position: '주임', status: '재직중', departments: { department_name: 'BSC' } },
+    { id: 4, employee_no: '37412', name: '박성주', position: '지사장', status: '재직중', att_mode: '해외상주', departments: { department_name: '일본' } },
+    { id: 5, employee_no: '37643', name: '서준영', position: '사원', status: '재직중', att_mode: '일반', departments: { department_name: 'BDD' } },
     { id: 9, employee_no: 'KIOSK001', name: '키오스크', position: null, status: '재직중', departments: null }],
   holidays: [{ holiday_date: '2026-12-25', name: '성탄절' }],
   overtime_requests: [{ id: 1, employee_id: 3, work_date: '2026-12-16', schedule_code: '10:00 ~ 19:00', planned_end_at: '2026-12-16T12:00:00Z', requested_hours: 1, confirmed_hours: null, meal_internal: false, meal_external: true, is_holiday_work: false, reason: 't', verification_status: null, submitted_at: '2026-12-18T02:05:25Z' }],
   leave_requests: [{ id: 1, employee_id: 3, leave_type: '연차', start_date: '2026-12-17', end_date: '2026-12-17', used_days: 1, reason: 't', status: '신청', submitted_at: 'x' }],
   flexible_work_requests: [], outside_work: [],
+  business_trips: [{ code: 'BT-2612-01', trip_type: '국내출장', start_date: '2026-12-15', end_date: '2026-12-16', depart_time: '07:35:00', return_time: null, purpose: '장비 소싱', place: '화성', memo: '', status: '정상', plan_file: null, report_file: null, created_at: 'x', business_trip_members: [{ employee_id: 5 }] }],
   attendance_records: [
     { employee_id: 3, work_date: '2026-12-15', clock_in_time: '07:55:00', clock_out_time: null, note: '평일' },
+    { employee_id: 4, work_date: '2026-12-15', clock_in_time: null, clock_out_time: null, note: '평일' },
+    { employee_id: 5, work_date: '2026-12-15', clock_in_time: null, clock_out_time: null, note: '평일' },
     { employee_id: 3, work_date: '2026-12-16', clock_in_time: '09:58:00', clock_out_time: '19:30:00', note: '평일' },
     { employee_id: 3, work_date: '2026-12-17', clock_in_time: '07:50:00', clock_out_time: '17:10:00', note: '평일' },
   ],
@@ -51,13 +56,19 @@ function load(file) {
   assert.equal(ot.status, '신청');
   const { rows, lastCaps } = await admin.crossCheck('2026-12-14', '2026-12-20');
   assert.equal(lastCaps, '2026-12-17');
-  const byDate = Object.fromEntries(rows.map((r) => [r.day.date, r]));
+  const byDate = Object.fromEntries(rows.filter((r) => r.name === '박종성').map((r) => [r.day.date, r]));
   assert.ok(byDate['2026-12-15'].issues.includes('지문 누락'), '12/15 missing clock-out flagged');
   assert.ok(byDate['2026-12-17'].issues.includes('휴가인데 출근'), '12/17 leave + full clock flagged');
   assert.ok(byDate['2026-12-16'].issues.includes('신청 > 지문'), '12/16 OT to 21:00 but left 19:30 is flagged');
-  tables.attendance_records[1].clock_out_time = '21:10:00';
+  tables.attendance_records.find((r) => r.employee_id === 3 && r.work_date === '2026-12-16').clock_out_time = '21:10:00';
   const again = await admin.crossCheck('2026-12-14', '2026-12-20');
-  assert.ok(!again.rows.some((r) => r.day.date === '2026-12-16'), '12/16 OT within clock times is clean');
+  assert.ok(!again.rows.some((r) => r.name === '박종성' && r.day.date === '2026-12-16'), '12/16 OT within clock times is clean');
+  assert.ok(!rows.some((r) => r.name === '서준영' && r.day.date === '2026-12-15'), 'trip day without fingerprints is normal');
+  assert.ok(!rows.some((r) => r.name === '박성주'), 'overseas-resident is not flagged');
+  const trips = await admin.listTrips();
+  assert.equal(admin.tripStage(trips[0], '2026-12-18'), '복명서 대기');
+  assert.equal(trips[0].members[0].name, '서준영');
+  assert.equal(await admin.nextTripCode('2026-12-20'), 'BT-2612-02');
   await admin.setRequestStatus('overtime', 1, '확인', 1);
   assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
   const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);

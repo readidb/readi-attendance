@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 
 const MENU: Array<[string, Array<[string, string]>]> = [
   ["", [["/admin", "홈"]]],
-  ["근태·인사", [["/admin/check", "근태 대조"], ["/admin/requests", "신청 관리"]]],
+  ["근태·인사", [["/admin/check", "근태 대조"], ["/admin/trips", "출장·외근"], ["/admin/requests", "신청 관리"]]],
   ["관리자", [["/admin/caps", "CAPS 입력"]]],
 ];
 
