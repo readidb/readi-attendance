@@ -66,7 +66,7 @@
 - /api/health: 설정 여부(true/false)와 배포 커밋만 표시.
 
 ## 포탈 관리자 /admin (2026-12-18, portal 브랜치)
-- 접근: 직원 세션 + employees.system_role = 'admin' (현재 박종성). 페이지·API마다 확인, 요청마다 렌더링(connection).
+- 접근: 직원 세션 + employees.system_role = 'admin' (현재 1명). 페이지·API마다 확인, 요청마다 렌더링(connection).
 - 화면: 홈(어긋난 건·확인 대기·CAPS 반영일), 근태 대조(주간, 엔진 lib/engine.js = 포탈 시안과 동일), 신청 관리(잔업·연차 확인/반려/되돌리기, 잔업 확정 시간), CAPS 입력(붙여넣기 → attendance_records 덮어쓰기).
 - DB: holidays 표(2026-08 ~ 2027-12), attendance_records (employee_id, work_date) 고유, 확인·반려용 열 단위 update 권한. 2026 상반기 휴일은 아직 없음.
 - 테스트: tests/admin-crosscheck.cjs (네트워크 없이 가짜 데이터로 누락·신청>지문·휴가인데 출근·확인 처리·CAPS 저장 검증).

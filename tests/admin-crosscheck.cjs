@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const tables = {
-  employees: [{ id: 3, employee_no: '37633', name: '박종성', position: '주임', status: '재직중', departments: { department_name: 'BSC' } },
-    { id: 4, employee_no: '37412', name: '박성주', position: '지사장', status: '재직중', att_mode: '해외상주', departments: { department_name: '일본' } },
-    { id: 5, employee_no: '37643', name: '서준영', position: '사원', status: '재직중', att_mode: '일반', departments: { department_name: 'BDD' } },
+  employees: [{ id: 3, employee_no: '37633', name: '관리자A', position: '주임', status: '재직중', departments: { department_name: 'BSC' } },
+    { id: 4, employee_no: '37412', name: '상주직원B', position: '지사장', status: '재직중', att_mode: '해외상주', departments: { department_name: '일본' } },
+    { id: 5, employee_no: '37643', name: '출장직원C', position: '사원', status: '재직중', att_mode: '일반', departments: { department_name: 'BDD' } },
     { id: 9, employee_no: 'KIOSK001', name: '키오스크', position: null, status: '재직중', departments: null }],
   holidays: [{ holiday_date: '2026-12-25', name: '성탄절' }],
   overtime_requests: [{ id: 1, employee_id: 3, work_date: '2026-12-16', schedule_code: '10:00 ~ 19:00', planned_end_at: '2026-12-16T12:00:00Z', requested_hours: 1, confirmed_hours: null, meal_internal: false, meal_external: true, is_holiday_work: false, reason: 't', verification_status: null, submitted_at: '2026-12-18T02:05:25Z' }],
@@ -73,18 +73,18 @@ function load(file) {
   assert.equal(ot.status, '신청');
   const { rows, lastCaps } = await admin.crossCheck('2026-12-14', '2026-12-20');
   assert.equal(lastCaps, '2026-12-17');
-  const byDate = Object.fromEntries(rows.filter((r) => r.name === '박종성').map((r) => [r.day.date, r]));
+  const byDate = Object.fromEntries(rows.filter((r) => r.name === '관리자A').map((r) => [r.day.date, r]));
   assert.ok(byDate['2026-12-15'].issues.includes('지문 누락'), '12/15 missing clock-out flagged');
   assert.ok(byDate['2026-12-17'].issues.includes('휴가인데 출근'), '12/17 leave + full clock flagged');
   assert.ok(byDate['2026-12-16'].issues.includes('신청 > 지문'), '12/16 OT to 21:00 but left 19:30 is flagged');
   tables.attendance_records.find((r) => r.employee_id === 3 && r.work_date === '2026-12-16').clock_out_time = '21:10:00';
   const again = await admin.crossCheck('2026-12-14', '2026-12-20');
-  assert.ok(!again.rows.some((r) => r.name === '박종성' && r.day.date === '2026-12-16'), '12/16 OT within clock times is clean');
-  assert.ok(!rows.some((r) => r.name === '서준영' && r.day.date === '2026-12-15'), 'trip day without fingerprints is normal');
-  assert.ok(!rows.some((r) => r.name === '박성주'), 'overseas-resident is not flagged');
+  assert.ok(!again.rows.some((r) => r.name === '관리자A' && r.day.date === '2026-12-16'), '12/16 OT within clock times is clean');
+  assert.ok(!rows.some((r) => r.name === '출장직원C' && r.day.date === '2026-12-15'), 'trip day without fingerprints is normal');
+  assert.ok(!rows.some((r) => r.name === '상주직원B'), 'overseas-resident is not flagged');
   const trips = await admin.listTrips();
   assert.equal(admin.tripStage(trips[0], '2026-12-18'), '복명서 대기');
-  assert.equal(trips[0].members[0].name, '서준영');
+  assert.equal(trips[0].members[0].name, '출장직원C');
   assert.equal(await admin.nextTripCode('2026-12-20'), 'BT-2612-02');
   await assert.rejects(admin.saveTrip({ recordId: '3' }, { tripType: '국내출장', startDate: '2026-12-20', endDate: '2026-12-20', departTime: null, returnTime: null, purpose: '', place: '', memo: '', memberNos: [37643] }, { report: { size: 10 } }), /복명서는/, 'report not allowed at registration');
   const st = await admin.settlement('2026-12');
@@ -93,18 +93,18 @@ function load(file) {
   assert.equal(admin.monthEnd('2026-02'), '2026-02-28');
   assert.match(admin.docNo('2026-12', me), /^OT-202612-37633-/);
   const html = load('lib/report.ts').reportHTML([me], '2026-12');
-  assert.ok(html.includes('2026년 12월 잔업·특근 확인서') && html.includes('박종성'), 'report renders');
+  assert.ok(html.includes('2026년 12월 잔업·특근 확인서') && html.includes('관리자A'), 'report renders');
   assert.equal(st.wages.get(37633), 12000, 'wage flows to settlement');
   const people = load('lib/people.ts');
   const list = await people.listPeople(2026);
   const jong = list.find((p) => p.employeeNo === 37633);
   assert.equal(jong.phone, '010-0000-0000');
   assert.equal(jong.leaveUsed, 1, 'leave used counted from app');
-  const n = await people.savePerson({ recordId: '3' }, 37633, { name: '박종성', department: 'BSC', position: '주임', phone: '010-1111-2222', hourlyWage: '13000' }, { granted: 14.5, adjust: 0 }, 2026);
+  const n = await people.savePerson({ recordId: '3' }, 37633, { name: '관리자A', department: 'BSC', position: '주임', phone: '010-1111-2222', hourlyWage: '13000' }, { granted: 14.5, adjust: 0 }, 2026);
   assert.ok(n >= 2, 'changes saved');
   const hist = updates.find((u) => u.table === 'employee_hr_cards');
   assert.equal(hist.rows[0].phone, '010-1111-2222');
-  await assert.rejects(people.savePerson({ recordId: '3' }, 37633, { name: '박종성', birthDate: '1990/01/01' }, { granted: 14.5, adjust: 0 }, 2026), /날짜/);
+  await assert.rejects(people.savePerson({ recordId: '3' }, 37633, { name: '관리자A', birthDate: '1990/01/01' }, { granted: 14.5, adjust: 0 }, 2026), /날짜/);
   const rv = await admin.requestReviews('2026-12-14', '2026-12-20');
   assert.equal(rv.get('overtime-1').state, 'auto', 'OT within CAPS passes automatically');
   assert.equal(rv.get('leave-1').state, 'review', 'leave day with clock records needs review');
@@ -124,7 +124,7 @@ function load(file) {
   assert.equal(wages.saved, 1); assert.deepEqual(wages.unknown, ['없는사람']);
   await admin.setRequestStatus('overtime', 1, '확인', 1);
   assert.deepEqual(updates.at(-1).values, { verification_status: '확인', confirmed_hours: 1 });
-  const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '박종성' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);
+  const saved = await admin.saveCaps([{ emp: 37633, date: '2026-12-18', kind: '평일', in: '08:01', out: null, name: '관리자A' }, { emp: 99999, date: '2026-12-18', kind: null, in: null, out: null, name: 'x' }]);
   assert.equal(saved.saved, 1); assert.deepEqual(saved.unknown, [99999]);
   console.log('admin cross-check ok:', rows.map((r) => `${r.day.date} ${r.issues.join('/')}`).join(' | '));
 })().catch((e) => { console.error(e); process.exit(1); });
