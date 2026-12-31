@@ -3,7 +3,7 @@ import { ApiError, apiError, unauthorized } from "@/lib/api";
 import { createRecord, formulaString, listRecords, selectName } from "@/lib/airtable";
 import { requireActiveEmployee } from "@/lib/auth";
 import { FIELDS, FLEXIBLE_SCHEDULES, STANDARD_SCHEDULE, TABLES } from "@/lib/constants";
-import { calculateOvertimeHours, isIsoDate, isTime, weekBounds } from "@/lib/dates";
+import { addDays, calculateOvertimeHours, isIsoDate, isTime, isValidNextDayEnd, weekBounds } from "@/lib/dates";
 
 async function getOvertimeContext(employeeNo: number, date: string) {
   const employeeFilter = formulaString(String(employeeNo));
@@ -61,6 +61,11 @@ export async function POST(request: NextRequest) {
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
 
     if (!isIsoDate(date)) throw new ApiError("잔업 날짜를 확인해 주세요.");
+    const endDate = body.endDate === undefined ? date : body.endDate;
+    if (endDate !== date && endDate !== addDays(date, 1)) {
+      throw new ApiError("퇴근 날짜를 확인해 주세요.");
+    }
+    const nextDay = endDate !== date;
     if (body.schedule !== undefined && (typeof body.schedule !== "string" || !FLEXIBLE_SCHEDULES.some((item) => item === body.schedule))) {
       throw new ApiError("출근시간을 선택해 주세요.");
     }
@@ -72,7 +77,10 @@ export async function POST(request: NextRequest) {
 
     const context = await getOvertimeContext(employee.employeeNo, date);
     const schedule = typeof body.schedule === "string" ? body.schedule : context.schedule;
-    const requestedHours = calculateOvertimeHours(schedule, endTime, externalMeal, internalMeal, weekendHoliday);
+    if (nextDay && !isValidNextDayEnd(schedule, endTime)) {
+      throw new ApiError("다음 날 퇴근시간은 출근시간보다 이른 시각이어야 합니다.");
+    }
+    const requestedHours = calculateOvertimeHours(schedule, endTime, externalMeal, internalMeal, weekendHoliday, nextDay);
     if (requestedHours <= 0) throw new ApiError("계산되는 잔업시간이 있어야 합니다.");
 
     const duplicateFormula = `AND(ARRAYJOIN({${FIELDS.overtime.employee}})=${formulaString(String(employee.employeeNo))},{${FIELDS.overtime.date}}=${formulaString(date)})`;
@@ -83,7 +91,7 @@ export async function POST(request: NextRequest) {
       [FIELDS.overtime.employee]: [employee.recordId],
       [FIELDS.overtime.schedule]: schedule,
       [FIELDS.overtime.date]: date,
-      [FIELDS.overtime.endAt]: `${date}T${endTime}:00+09:00`,
+      [FIELDS.overtime.endAt]: `${endDate}T${endTime}:00+09:00`,
       [FIELDS.overtime.internalMeal]: internalMeal,
       [FIELDS.overtime.externalMeal]: externalMeal,
       [FIELDS.overtime.weekendHoliday]: weekendHoliday,

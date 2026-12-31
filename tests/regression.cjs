@@ -112,6 +112,10 @@ function load(file) {
     assert.equal((await submit({ mealChoice: 'none', weekendHoliday })).status, 400);
   }
   assert.equal((await submit({ endTime: '17:00', mealChoice: 'none' })).status, 400, 'zero overtime remains invalid');
+  // Leaving after midnight: work date stays, end timestamp moves to the next day.
+  assert.equal((await submit({ endTime: '01:30', mealChoice: 'external' })).status, 400, 'early end on the same date stays invalid');
+  for (const endDate of ['2026-09-22', '2026-09-25', 'x', 1, null, []]) assert.equal((await submit({ endTime: '01:30', mealChoice: 'none', endDate })).status, 400);
+  assert.equal((await submit({ endTime: '19:00', mealChoice: 'none', endDate: '2026-09-24' })).status, 400, 'next-day end must precede the start time');
   for (const mealChoice of [undefined, null, '', 'invalid', true, ['internal', 'external']]) {
     assert.equal((await submit({ mealChoice })).status, 400);
   }
@@ -120,6 +124,14 @@ function load(file) {
     assert.equal((await submit({ mealChoice: 'none', reason })).status, 400);
   }
   assert.equal(writes.length, writeCount);
+  for (const [date, endDate] of [['2026-12-23', '2026-12-24'], ['2026-12-31', '2027-01-01']]) {
+    const overnight = await submit({ date, schedule: '08:00 ~ 17:00', endTime: '01:30', mealChoice: 'external', endDate });
+    assert.equal(overnight.status, 201);
+    assert.equal((await overnight.json()).message, '7시간 잔업 신청이 등록되었습니다.');
+    assert.equal(writes.at(-1).fields[FIELDS.overtime.date], date);
+    assert.equal(writes.at(-1).fields[FIELDS.overtime.endAt], `${endDate}T01:30:00+09:00`);
+  }
+  console.log('PASS: next-day end time, year rollover and validation');
   console.log('PASS: three meal choices, field mapping, required meal and nonblank reason validation');
   console.log('PASS: holiday checkbox mapping, boolean validation, start-time calculation, over-allowance requests and duplicate protection');
   console.log('PASS: early schedules, meal deduction, weekend exclusion, exact employee formula, newest 100 submissions');

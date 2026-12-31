@@ -5,7 +5,7 @@ import LoadingButton from "@/components/LoadingButton";
 import { useSubmission } from "@/components/useSubmission";
 import { requestJson } from "@/lib/http";
 import { FLEXIBLE_SCHEDULES, STANDARD_SCHEDULE } from "@/lib/constants";
-import { calculateOvertimeHours } from "@/lib/dates";
+import { addDays, calculateOvertimeHours, isValidNextDayEnd } from "@/lib/dates";
 
 type Props = {
   today: string;
@@ -22,9 +22,12 @@ export default function OvertimeForm({ today, weeklyOvertime, onSuccess, onError
   const [schedule, setSchedule] = useState(STANDARD_SCHEDULE);
   const [dateWeeklyOvertime, setDateWeeklyOvertime] = useState(weeklyOvertime);
   const [endTime, setEndTime] = useState("18:00");
+  const [endDate, setEndDate] = useState(today);
   const [mealChoice, setMealChoice] = useState<"internal" | "external" | "none" | "">("");
   const [reason, setReason] = useState("");
-  const hours = calculateOvertimeHours(schedule, endTime, mealChoice === "external", mealChoice === "internal", weekendHoliday);
+  const nextDay = endDate !== date;
+  const invalidNextDay = nextDay && !isValidNextDayEnd(schedule, endTime);
+  const hours = invalidNextDay ? 0 : calculateOvertimeHours(schedule, endTime, mealChoice === "external", mealChoice === "internal", weekendHoliday, nextDay);
   const afterTotal = dateWeeklyOvertime + hours;
 
   useEffect(() => {
@@ -54,9 +57,10 @@ export default function OvertimeForm({ today, weeklyOvertime, onSuccess, onError
     await run(async () => {
       const result = await requestJson<{ message?: string }>("/api/overtime", {
         method: "POST",
-        body: JSON.stringify({ date, schedule, endTime, mealChoice, weekendHoliday, reason: reason.trim() }),
+        body: JSON.stringify({ date, schedule, endTime, endDate, mealChoice, weekendHoliday, reason: reason.trim() }),
       }, "신청을 등록하지 못했습니다.");
       setReason("");
+      setEndDate(date);
       await onSuccess(result.message || "잔업 신청이 등록되었습니다.");
     });
   }
@@ -67,7 +71,7 @@ export default function OvertimeForm({ today, weeklyOvertime, onSuccess, onError
       <p className="helper">잔업정보를 입력해주세요.</p>
       <form onSubmit={submit}>
         <div className="overtime-date-row">
-          <label>날짜<input type="date" value={date} onChange={(event) => { setContextLoading(true); setSchedule(STANDARD_SCHEDULE); setDate(event.target.value); }} required /></label>
+          <label>날짜<input type="date" value={date} onChange={(event) => { setContextLoading(true); setSchedule(STANDARD_SCHEDULE); setDate(event.target.value); setEndDate(event.target.value); }} required /></label>
           <label className="checkbox-label">
             <input type="checkbox" name="weekendHoliday" checked={weekendHoliday} onChange={(event) => setWeekendHoliday(event.target.checked)} />
             주말/공휴일 여부
@@ -80,7 +84,9 @@ export default function OvertimeForm({ today, weeklyOvertime, onSuccess, onError
           </select>
         </label>
         <p className="helper">{contextLoading ? "해당 날짜의 유연근무 시간을 확인하고 있습니다." : "해당 날짜의 유연근무 출근시간이 기본값입니다. 신청이 없으면 08:00이며 직접 변경할 수 있습니다."}</p>
+        <label>퇴근 날짜<input type="date" value={endDate} min={date} max={date ? addDays(date, 1) : undefined} onChange={(event) => setEndDate(event.target.value)} required /></label>
         <label>퇴근시간<input type="time" step="1800" value={endTime} onChange={(event) => setEndTime(event.target.value)} required /></label>
+        {invalidNextDay && <p className="helper">다음 날 퇴근시간은 출근시간보다 이른 시각이어야 합니다.</p>}
         <fieldset className="meal-options">
           <legend>식사 종류 (필수)</legend>
           <div className="meal-option-row">

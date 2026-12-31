@@ -25,15 +25,27 @@ export function calculateOvertimeHours(
   externalMeal: boolean,
   internalMeal = false,
   weekendHoliday = false,
+  nextDay = false,
 ): number {
   const matched = FLEXIBLE_SCHEDULES.find((item) => item === schedule);
   if (!matched || !isTime(endTime)) return 0;
   const baseTime = weekendHoliday ? matched.slice(0, 5) : matched.slice(-5);
   const [baseHour, baseMinute] = baseTime.split(":").map(Number);
   const [endHour, endMinute] = endTime.split(":").map(Number);
-  const minutes = endHour * 60 + endMinute - (baseHour * 60 + baseMinute);
+  const minutes = endHour * 60 + endMinute + (nextDay ? 1440 : 0) - (baseHour * 60 + baseMinute);
   const roundedHours = Math.floor(Math.max(0, minutes) / 60);
   return Math.max(0, roundedHours - (externalMeal ? 1 : internalMeal ? 0.5 : 0));
+}
+
+// 다음 날 퇴근은 다음 근무 시작시각 이전까지만 유효하다.
+export function isValidNextDayEnd(schedule: string, endTime: string): boolean {
+  return isTime(endTime) && endTime < schedule.slice(0, 5);
+}
+
+export function addDays(isoDate: string, days: number): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 export function countWeekdays(start: string, end: string): number {
